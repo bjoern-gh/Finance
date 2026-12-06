@@ -227,6 +227,7 @@ PRIMARY_SYMBOL_MAP = {
     "FRA:RYL": "RGLD",
     "RYL.F": "RGLD",
     "RYL": "RGLD",
+    "RG3.MU": "RGLD",
     # Franco-Nevada
     "FRA:R5A": "FNV",
     "R5A.F": "FNV",
@@ -238,6 +239,7 @@ PRIMARY_SYMBOL_MAP = {
     # Triple Flag
     "FRA:TFPM": "TFPM",
     "TFPM.F": "TFPM",
+    "3Y0.F": "TFPM",
     # Sandstorm Gold
     "TSX:SSL": "SAND",
     "SSL.TO": "SAND",
@@ -247,6 +249,81 @@ PRIMARY_SYMBOL_MAP = {
     # Metalla
     "TSX:MTA": "MTA",
     "MTA.TO": "MTA",
+    "X9C.F": "MTA",
+    # Major & Mid-tier Precious Metals Miners
+    "S9Y.DU": "SVM",
+    "SVM.F": "SVM.AX",
+    "2KY.F": "AUMB.V",
+    "9PX.F": "PTX.V",
+    "53G.F": "EMPR.V",
+    "RXF.F": "SKE",
+    "CDM1.F": "CDE",
+    "GV6.F": "ASM",
+    "NEM": "NEM",
+    "9NH.F": "AUOZ.CN",
+    "FPMB.SG": "FCX",
+    "BAJ.F": "BYN.V",
+    "AZ3.F": "AZT.V",
+    "1AH.F": "ABRA.V",
+    "FLM1.F": "AAG.V",
+    "F85.F": "CTGO",
+    "LLJA.F": "EMO.V",
+    "HGR.F": "ECOR.L",
+    "A980.F": "ELE.V",
+    "B7U.F": "GAU",
+    "32JP.F": "JAG.TO",
+    "LY1.F": "LIO.V",
+    "9MM1.F": "MMG.V",
+    "5QG.F": "NFG.V",
+    "RM2.F": "PSLV.V",
+    "1SZ0.F": "SCZ.V",
+    "8N6.F": "TIG.V",
+    "5N91.F": "AGR.AX",
+    "VTM.F": "ALS.TO",
+    "T7C0.F": "DSLV.V",
+    "RGG1.F": "HSTR.V",
+    "3FX.F": "KTN.V",
+    "C3J.F": "CBR.V",
+    "2RX.F": "RDS.V",
+    "RY9.F": "SGLD.V",
+    "0G31.F": "VZLA",
+    "1LRC.F": "EQX",
+    "Y2F.F": "LG.V",
+    "FR4.F": "FVL.TO",
+    "GGD.F": "GGD.TO",
+    "IVV1.F": "PWM.V",
+    "5EV0.F": "OGN.V",
+    "A240.F": "AAUC.TO",
+    "Y96.F": "NRC.V",
+    "6E2.F": "EDV.TO",
+    "KIN2.F": "KGC",
+    "1CU.F": "DSV.TO",
+    "US8.F": "MUX",
+    "MRG.F": "OCG.V",
+    "55G.F": "GGA.V",
+    "AGX.F": "AGX.V",
+    "0HE1.F": "AYA.TO",
+    "ABR0.F": "GOLD",
+    "5BG.F": "BTG",
+    "756.F": "GLDC.V",
+    "IUQ.F": "DNN",
+    "OEX.F": "ORE.TO",
+    "YC40.F": "AGMR.V",
+    "TRC.F": "NEXG.V",
+    "1OC.F": "SLVR.V",
+    "E35.F": "GSVR.V",
+    "SVR.SG": "SVRS.V",
+    "EJD.F": "EXK",
+    "3XS0.F": "EXN.TO",
+    "FMV.F": "AG",
+    "W97.SG": "GMIN.TO",
+    "RR7.F": "AAU",
+    "T130.F": "PXS.V",
+    "6PH.F": "VMET.V",
+    "CJ6.F": "CCJ",
+    "SZ7.F": "USAS",
+    "HCHDF": "HOC.L",
+    "AEM": "AEM",
 }
 
 
@@ -274,11 +351,14 @@ def _enrich_stock_info(
         elif len(base) >= 3 and not base.isdigit():
             primary_symbol = base
 
+    enriched["_primarySymbol"] = primary_symbol or yahoo_symbol
+
     if primary_symbol and primary_symbol != yahoo_symbol:
         try:
             p_obj = yf.Ticker(primary_symbol)
             p_info = p_obj.info
             if p_info:
+                enriched["_primaryCurrency"] = p_info.get("currency")
                 for key, val in p_info.items():
                     if val is not None and (
                         enriched.get(key) is None or enriched.get(key) == "N/A"
@@ -923,6 +1003,718 @@ def calculate_cash_runway(info: dict | None = None) -> dict[str, Any]:
     }
 
 
+# ── Precious Metals Macro Pulse & Metal-Relative Metrics ─────────────────────
+
+PRECIOUS_METALS_BENCHMARKS = [
+    {"symbol": "GC=F", "name": "Gold", "unit": "USD/oz", "category": "Metal"},
+    {"symbol": "SI=F", "name": "Silver", "unit": "USD/oz", "category": "Metal"},
+    {"symbol": "PL=F", "name": "Platinum", "unit": "USD/oz", "category": "Metal"},
+    {"symbol": "PA=F", "name": "Palladium", "unit": "USD/oz", "category": "Metal"},
+    {"symbol": "HG=F", "name": "Copper", "unit": "USD/lb", "category": "Metal"},
+    {"symbol": "GDX", "name": "Gold Miners (GDX)", "unit": "USD", "category": "ETF"},
+    {
+        "symbol": "GDXJ",
+        "name": "Junior Gold Miners (GDXJ)",
+        "unit": "USD",
+        "category": "ETF",
+    },
+    {"symbol": "SIL", "name": "Silver Miners (SIL)", "unit": "USD", "category": "ETF"},
+    {
+        "symbol": "DX-Y.NYB",
+        "name": "US Dollar Index (DXY)",
+        "unit": "pts",
+        "category": "Macro",
+    },
+]
+
+COMMODITY_BENCHMARK_MAP = {
+    "Gold": "GC=F",
+    "Silver": "SI=F",
+    "PGM": "PL=F",
+    "Copper": "HG=F",
+}
+
+_benchmark_hist_cache: dict[str, tuple[float, pd.DataFrame]] = {}
+_benchmark_hist_lock = threading.Lock()
+_BENCHMARK_CACHE_TTL_SECONDS = 300.0
+
+
+def _normalize_hist_index(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize DataFrame DatetimeIndex to timezone-naive normalized dates for alignment."""
+    if df is None or df.empty:
+        return pd.DataFrame()
+    out = df.copy()
+    if isinstance(out.index, pd.DatetimeIndex):
+        idx = out.index
+        if idx.tz is not None:
+            idx = idx.tz_localize(None)
+        out.index = idx.normalize()
+    out = out[~out.index.duplicated(keep="last")]
+    return out.sort_index()
+
+
+def _get_benchmark_history(symbol: str, period: str = "1y") -> pd.DataFrame:
+    """Fetch and cache benchmark OHLCV history (thread-safe, 5-minute TTL)."""
+    cache_key = f"{symbol}:{period}"
+    now = time.monotonic()
+    with _benchmark_hist_lock:
+        cached = _benchmark_hist_cache.get(cache_key)
+        if cached and (now - cached[0]) < _BENCHMARK_CACHE_TTL_SECONDS:
+            return cached[1]
+
+    try:
+        hist = yf.Ticker(symbol).history(period=period)
+        if hist is None or hist.empty:
+            return pd.DataFrame()
+        hist = _normalize_hist_index(hist)
+    except (
+        requests.RequestException,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+        StopIteration,
+    ) as e:
+        logger.debug(f"Benchmark history fetch failed for {symbol}: {e}")
+        return pd.DataFrame()
+
+    with _benchmark_hist_lock:
+        _benchmark_hist_cache[cache_key] = (now, hist)
+    return hist
+
+
+def _pct_change_over_bars(closes: pd.Series, bars: int) -> float | None:
+    """Compute percentage return over the last `bars` trading sessions."""
+    if closes is None or len(closes) <= bars:
+        return None
+    prev = closes.iloc[-(bars + 1)]
+    curr = closes.iloc[-1]
+    if pd.isna(prev) or pd.isna(curr) or prev <= 0:
+        return None
+    return round(float((curr - prev) / prev * 100.0), 2)
+
+
+def get_precious_metals_macro(period: str = "1y") -> dict[str, Any]:
+    """
+    Fetch spot/futures precious metals, mining ETFs, and DXY macro indicators,
+    plus cross-metal ratios (Gold/Silver, Gold/Platinum, Miners vs. Spot spreads).
+    """
+    eur_rate = _get_eur_rate("USD")
+
+    def _fetch_one(spec: dict[str, str]) -> dict[str, Any]:
+        sym = spec["symbol"]
+        hist = _get_benchmark_history(sym, period=period)
+        if hist.empty or "Close" not in hist.columns:
+            return {**spec, "status": "unavailable", "price": None}
+
+        closes = hist["Close"].dropna()
+        if closes.empty:
+            return {**spec, "status": "unavailable", "price": None}
+
+        curr_p = float(closes.iloc[-1])
+        sma50 = _calculate_sma(hist, 50)
+        sma200 = _calculate_sma(hist, 200)
+        rsi_val = _calculate_rsi(hist, 14)
+
+        chg_1d = _pct_change_over_bars(closes, 1)
+        chg_1m = _pct_change_over_bars(closes, 21)
+        chg_3m = _pct_change_over_bars(closes, 63)
+
+        if (
+            not pd.isna(sma200)
+            and not pd.isna(sma50)
+            and curr_p > sma50 >= sma200
+        ):
+            trend = "STRONG BUY"
+        elif not pd.isna(sma200) and curr_p > sma200:
+            trend = "BULLISH"
+        elif not pd.isna(rsi_val) and rsi_val < 30:
+            trend = "OVERSOLD"
+        elif not pd.isna(sma200) and curr_p < sma200:
+            trend = "BEARISH"
+        else:
+            trend = "NEUTRAL"
+
+        if not pd.isna(rsi_val) and rsi_val > 70 and trend in ("STRONG BUY", "BULLISH"):
+            trend = "OVERBOUGHT"
+
+        price_eur = (
+            round(curr_p * eur_rate, 2)
+            if spec["category"] != "Macro" and eur_rate
+            else None
+        )
+
+        return {
+            **spec,
+            "status": "OK",
+            "price": round(curr_p, 2),
+            "price_eur": price_eur,
+            "chg_1d_pct": chg_1d,
+            "chg_1m_pct": chg_1m,
+            "chg_3m_pct": chg_3m,
+            "sma50": round(float(sma50), 2) if not pd.isna(sma50) else None,
+            "sma200": round(float(sma200), 2) if not pd.isna(sma200) else None,
+            "rsi": round(float(rsi_val), 1) if not pd.isna(rsi_val) else None,
+            "trend": trend,
+            "sparkline": [round(float(x), 2) for x in closes.tail(30).tolist()],
+        }
+
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=len(PRECIOUS_METALS_BENCHMARKS)
+    ) as executor:
+        benchmarks = list(executor.map(_fetch_one, PRECIOUS_METALS_BENCHMARKS))
+
+    by_sym = {b["symbol"]: b for b in benchmarks}
+    gold = by_sym.get("GC=F", {})
+    silver = by_sym.get("SI=F", {})
+    platinum = by_sym.get("PL=F", {})
+    gdx = by_sym.get("GDX", {})
+    gdxj = by_sym.get("GDXJ", {})
+    sil = by_sym.get("SIL", {})
+
+    ratios: dict[str, Any] = {}
+    signals: list[str] = []
+
+    gold_p = gold.get("price")
+    silver_p = silver.get("price")
+    plat_p = platinum.get("price")
+
+    if gold_p and silver_p and silver_p > 0:
+        gsr = round(gold_p / silver_p, 2)
+        ratios["gold_silver_ratio"] = gsr
+        if gsr >= 80.0:
+            ratios["gsr_signal"] = "Silver Cheap (>80)"
+            signals.append(
+                f"Gold/Silver Ratio at {gsr:.1f} (>80): Silver historically cheap vs. Gold"
+            )
+        elif gsr <= 65.0:
+            ratios["gsr_signal"] = "Silver Rich (<65)"
+        else:
+            ratios["gsr_signal"] = "Balanced (65–80)"
+
+    if gold_p and plat_p and plat_p > 0:
+        ratios["gold_platinum_ratio"] = round(gold_p / plat_p, 2)
+
+    if gdx.get("chg_1m_pct") is not None and gold.get("chg_1m_pct") is not None:
+        spread = round(gdx["chg_1m_pct"] - gold["chg_1m_pct"], 2)
+        ratios["gdx_gold_1m_spread"] = spread
+        if gold["chg_1m_pct"] > 0 and spread <= -3.0:
+            signals.append(
+                f"Gold miners (GDX) lagging spot Gold by {abs(spread):.1f}% over 1M — catch-up setup"
+            )
+
+    if sil.get("chg_1m_pct") is not None and silver.get("chg_1m_pct") is not None:
+        spread = round(sil["chg_1m_pct"] - silver["chg_1m_pct"], 2)
+        ratios["sil_silver_1m_spread"] = spread
+        if silver["chg_1m_pct"] > 0 and spread <= -3.0:
+            signals.append(
+                f"Silver miners (SIL) lagging spot Silver by {abs(spread):.1f}% over 1M — catch-up setup"
+            )
+
+    if gdxj.get("chg_1m_pct") is not None and gdx.get("chg_1m_pct") is not None:
+        ratios["gdxj_gdx_1m_spread"] = round(gdxj["chg_1m_pct"] - gdx["chg_1m_pct"], 2)
+
+    if gold.get("trend") in ("STRONG BUY", "BULLISH"):
+        signals.append(f"Gold trend is {gold['trend']} above 200-day SMA")
+    if silver.get("trend") in ("STRONG BUY", "BULLISH"):
+        signals.append(f"Silver trend is {silver['trend']} above 200-day SMA")
+
+    return {
+        "benchmarks": benchmarks,
+        "by_symbol": by_sym,
+        "ratios": ratios,
+        "signals": signals,
+        "eur_rate": eur_rate,
+    }
+
+
+def calculate_metal_relative_metrics(
+    stock_hist: pd.DataFrame,
+    commodity: str,
+    dilution_risk: str = "N/A",
+    benchmark_hist: pd.DataFrame | None = None,
+) -> dict[str, Any]:
+    """
+    Compare a resource stock against its primary underlying commodity benchmark
+    to compute 90-day metal beta, correlation, 3-month relative performance,
+    and lagging divergence setup flags.
+    """
+    _empty = {
+        "Metal Benchmark": "N/A",
+        "Metal Beta (90d)": pd.NA,
+        "Metal Corr (90d)": pd.NA,
+        "vs Metal 3M (%)": pd.NA,
+        "Metal Divergence": "N/A",
+    }
+
+    benchmark_sym = COMMODITY_BENCHMARK_MAP.get(commodity)
+    if not benchmark_sym or stock_hist is None or stock_hist.empty:
+        return _empty
+
+    if benchmark_hist is None:
+        benchmark_hist = _get_benchmark_history(benchmark_sym, period="1y")
+
+    if benchmark_hist is None or benchmark_hist.empty:
+        return {**_empty, "Metal Benchmark": benchmark_sym}
+
+    s_norm = _normalize_hist_index(stock_hist)
+    b_norm = _normalize_hist_index(benchmark_hist)
+
+    if "Close" not in s_norm.columns or "Close" not in b_norm.columns:
+        return {**_empty, "Metal Benchmark": benchmark_sym}
+
+    aligned = pd.concat(
+        [s_norm["Close"].rename("stock"), b_norm["Close"].rename("metal")],
+        axis=1,
+        join="inner",
+    ).dropna()
+
+    if len(aligned) < 20:
+        return {**_empty, "Metal Benchmark": benchmark_sym}
+
+    returns = aligned.pct_change().dropna().tail(90)
+    beta_val: Any = pd.NA
+    corr_val: Any = pd.NA
+    if len(returns) >= 20:
+        metal_var = float(returns["metal"].var())
+        if metal_var > 0:
+            cov = float(returns["stock"].cov(returns["metal"]))
+            beta_val = round(cov / metal_var, 2)
+        corr = returns["stock"].corr(returns["metal"])
+        if pd.notna(corr):
+            corr_val = round(float(corr), 2)
+
+    vs_metal_3m: Any = pd.NA
+    divergence = "In-Line"
+    lookback = min(63, len(aligned) - 1)
+    if lookback >= 20:
+        s_start = float(aligned["stock"].iloc[-(lookback + 1)])
+        s_end = float(aligned["stock"].iloc[-1])
+        m_start = float(aligned["metal"].iloc[-(lookback + 1)])
+        m_end = float(aligned["metal"].iloc[-1])
+        if s_start > 0 and m_start > 0:
+            s_ret = (s_end - s_start) / s_start * 100.0
+            m_ret = (m_end - m_start) / m_start * 100.0
+            spread = round(s_ret - m_ret, 1)
+            vs_metal_3m = spread
+            if m_ret > 0 and spread <= -5.0:
+                if str(dilution_risk).startswith("High"):
+                    divergence = "Lagging (Dilution Risk)"
+                else:
+                    divergence = "Lagging Metal (Setup)"
+            elif spread >= 5.0:
+                divergence = "Leading Metal"
+
+    return {
+        "Metal Benchmark": benchmark_sym,
+        "Metal Beta (90d)": beta_val,
+        "Metal Corr (90d)": corr_val,
+        "vs Metal 3M (%)": vs_metal_3m,
+        "Metal Divergence": divergence,
+    }
+
+
+def _compute_share_dilution_pct(balance_sheet: pd.DataFrame | None) -> Any:
+    """Compute YoY share count dilution (%) from balance sheet share rows."""
+    if not isinstance(balance_sheet, pd.DataFrame) or balance_sheet.empty:
+        return pd.NA
+
+    row = None
+    for key in ("Ordinary Shares Number", "Share Issued"):
+        if key in balance_sheet.index:
+            row = balance_sheet.loc[key]
+            break
+    if row is None:
+        return pd.NA
+
+    if isinstance(row, pd.DataFrame):
+        row = row.iloc[0]
+
+    series = pd.to_numeric(row, errors="coerce").dropna()
+    series = series[series > 0]
+    if len(series) < 2:
+        return pd.NA
+
+    try:
+        series.index = pd.to_datetime(series.index)
+        series = series.sort_index(ascending=False)
+    except (ValueError, TypeError):
+        pass
+
+    latest_val = float(series.iloc[0])
+    latest_dt = series.index[0]
+    prior_val = None
+
+    if isinstance(latest_dt, pd.Timestamp):
+        target_dt = latest_dt - pd.Timedelta(days=365)
+        best_diff = None
+        for dt, val in list(series.items())[1:]:
+            days_apart = (latest_dt - dt).days
+            if days_apart < 60:
+                continue
+            diff = abs((dt - target_dt).days)
+            if best_diff is None or diff < best_diff:
+                best_diff = diff
+                prior_val = float(val)
+    else:
+        prior_val = float(series.iloc[-1])
+
+    if not prior_val or prior_val <= 0:
+        return pd.NA
+
+    return round((latest_val - prior_val) / prior_val * 100.0, 1)
+
+
+def _compute_burn_trend(quarterly_cashflow: pd.DataFrame | None) -> str:
+    """Evaluate whether quarterly cash burn is improving, steady, accelerating, or cash-flow positive."""
+    if not isinstance(quarterly_cashflow, pd.DataFrame) or quarterly_cashflow.empty:
+        return "N/A"
+
+    row = None
+    for key in ("Free Cash Flow", "Operating Cash Flow"):
+        if key in quarterly_cashflow.index:
+            row = quarterly_cashflow.loc[key]
+            break
+    if row is None:
+        return "N/A"
+
+    if isinstance(row, pd.DataFrame):
+        row = row.iloc[0]
+
+    series = pd.to_numeric(row, errors="coerce").dropna()
+    if len(series) < 2:
+        return "N/A"
+
+    try:
+        series.index = pd.to_datetime(series.index)
+        series = series.sort_index(ascending=False)
+    except (ValueError, TypeError):
+        pass
+
+    recent_sum = float(series.iloc[:2].sum())
+    if recent_sum >= 0:
+        return "Cash Flow +"
+
+    if len(series) < 4:
+        return "Cash Burn"
+
+    prior_sum = float(series.iloc[2:4].sum())
+    recent_burn = abs(recent_sum)
+    if prior_sum >= 0:
+        return "Accelerating Burn"
+    prior_burn = abs(prior_sum)
+    if prior_burn == 0:
+        return "Accelerating Burn" if recent_burn > 0 else "Cash Flow +"
+    if recent_burn > prior_burn * 1.15:
+        return "Accelerating Burn"
+    if recent_burn < prior_burn * 0.85:
+        return "Improving"
+    return "Steady Burn"
+
+
+def _compute_insider_signal(
+    insider_purchases: pd.DataFrame | None,
+    insider_transactions: pd.DataFrame | None = None,
+) -> tuple[str, Any]:
+    """Summarize 6-month open-market insider conviction from Yahoo Finance tables."""
+    if isinstance(insider_purchases, pd.DataFrame) and not insider_purchases.empty:
+        df = insider_purchases.copy()
+        text_col = None
+        for col in df.columns:
+            if df[col].astype(str).str.contains("Purchases|Sales|Net Shares", case=False, na=False).any():
+                text_col = col
+                break
+        if text_col is not None and "Shares" in df.columns:
+            purchases_shares = 0.0
+            sales_shares = 0.0
+            net_shares = None
+            purchases_tx = 0
+            for _, r in df.iterrows():
+                label = str(r[text_col]).lower()
+                sh = pd.to_numeric(r.get("Shares"), errors="coerce")
+                tx = pd.to_numeric(r.get("Trans"), errors="coerce")
+                if "net shares" in label and pd.notna(sh):
+                    net_shares = float(sh)
+                elif "purchases" in label:
+                    if pd.notna(sh):
+                        purchases_shares = float(sh)
+                    if pd.notna(tx):
+                        purchases_tx = int(tx)
+                elif "sales" in label and pd.notna(sh):
+                    sales_shares = float(sh)
+            if net_shares is None and (purchases_shares or sales_shares):
+                net_shares = purchases_shares - abs(sales_shares)
+            if net_shares is not None:
+                if net_shares > 0:
+                    sig = "Strong Buying" if purchases_tx >= 3 else "Net Buying"
+                    return sig, round(net_shares)
+                if net_shares < 0:
+                    return "Net Selling", round(net_shares)
+                return "Neutral", 0
+
+    if isinstance(insider_transactions, pd.DataFrame) and not insider_transactions.empty:
+        tx_col = next(
+            (c for c in ("Transaction", "Text") if c in insider_transactions.columns),
+            None,
+        )
+        if tx_col and "Shares" in insider_transactions.columns:
+            recent = insider_transactions.head(30)
+            buys = 0.0
+            sells = 0.0
+            buy_count = 0
+            for _, r in recent.iterrows():
+                desc = str(r.get(tx_col, "")).lower()
+                sh = pd.to_numeric(r.get("Shares"), errors="coerce")
+                if pd.isna(sh) or sh <= 0:
+                    continue
+                if "purchase" in desc or "buy" in desc:
+                    buys += float(sh)
+                    buy_count += 1
+                elif "sale" in desc or "sell" in desc:
+                    sells += float(sh)
+            net = buys - sells
+            if net > 0:
+                return ("Strong Buying" if buy_count >= 3 else "Net Buying"), round(net)
+            if net < 0:
+                return "Net Selling", round(net)
+            if buys > 0 or sells > 0:
+                return "Neutral", 0
+
+    return "N/A", pd.NA
+
+
+def calculate_dilution_and_insider_signals(
+    ticker_obj: Any,
+    info: dict | None = None,
+    fetch_statements: bool = True,
+) -> dict[str, Any]:
+    """
+    Extract YoY share dilution %, quarterly cash burn trend, and 6-month
+    insider buying conviction for a ticker.
+    """
+    held_insiders = (info or {}).get("heldPercentInsiders")
+    insider_held_pct = (
+        round(float(held_insiders) * 100.0, 1)
+        if isinstance(held_insiders, (int, float)) and not pd.isna(held_insiders)
+        else pd.NA
+    )
+
+    result: dict[str, Any] = {
+        "Share Dilution 1Y (%)": pd.NA,
+        "Burn Trend": "N/A",
+        "Insider Signal": "N/A",
+        "Insider Net Shares (6M)": pd.NA,
+        "Insider Held (%)": insider_held_pct,
+    }
+    if not fetch_statements or ticker_obj is None:
+        return result
+
+    try:
+        q_bs = getattr(ticker_obj, "quarterly_balance_sheet", None)
+        dil = _compute_share_dilution_pct(q_bs)
+        if pd.isna(dil):
+            ann_bs = getattr(ticker_obj, "balance_sheet", None)
+            dil = _compute_share_dilution_pct(ann_bs)
+        result["Share Dilution 1Y (%)"] = dil
+    except (
+        requests.RequestException,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+    ) as e:
+        logger.debug(f"Share dilution fetch failed: {e}")
+
+    try:
+        q_cf = getattr(ticker_obj, "quarterly_cashflow", None)
+        result["Burn Trend"] = _compute_burn_trend(q_cf)
+    except (
+        requests.RequestException,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+    ) as e:
+        logger.debug(f"Quarterly cashflow fetch failed: {e}")
+
+    try:
+        ins_purch = getattr(ticker_obj, "insider_purchases", None)
+        ins_tx = None
+        if not isinstance(ins_purch, pd.DataFrame) or ins_purch.empty:
+            ins_tx = getattr(ticker_obj, "insider_transactions", None)
+        sig, net_sh = _compute_insider_signal(ins_purch, ins_tx)
+        result["Insider Signal"] = sig
+        result["Insider Net Shares (6M)"] = net_sh
+    except (
+        requests.RequestException,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+    ) as e:
+        logger.debug(f"Insider activity fetch failed: {e}")
+
+    return result
+
+
+def calculate_capital_allocation_plan(
+    analysis_df: pd.DataFrame,
+    portfolio_tickers: list[dict[str, Any]],
+    deploy_amount_eur: float = 1000.0,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """
+    Combine analyzed metrics with portfolio holdings (shares, avg_cost, target_weight)
+    to compute position values, unrealized P&L in EUR, weight drift, and a smart
+    EUR capital deployment plan prioritizing underweight / high-conviction opportunities.
+    """
+    summary = {
+        "total_value_eur": 0.0,
+        "total_cost_eur": 0.0,
+        "total_pnl_eur": 0.0,
+        "total_pnl_pct": 0.0,
+        "deploy_amount_eur": float(deploy_amount_eur or 0.0),
+        "has_holdings": False,
+    }
+    if analysis_df is None or analysis_df.empty:
+        return pd.DataFrame(), summary
+
+    holdings_map = {
+        t.get("yahoo"): {
+            "shares": float(t.get("shares") or 0.0),
+            "avg_cost": float(t.get("avg_cost") or 0.0),
+            "target_weight": float(t.get("target_weight") or 0.0),
+        }
+        for t in portfolio_tickers
+        if t.get("yahoo")
+    }
+
+    rows: list[dict[str, Any]] = []
+    for _, row in analysis_df.iterrows():
+        if row.get("Status") != "OK":
+            continue
+        sym = str(row.get("Yahoo Symbol", ""))
+        h = holdings_map.get(sym, {"shares": 0.0, "avg_cost": 0.0, "target_weight": 0.0})
+        shares = h["shares"]
+        avg_cost = h["avg_cost"]
+        target_w = h["target_weight"]
+
+        curr = str(row.get("Currency", ""))
+        price_local = pd.to_numeric(row.get("Price"), errors="coerce")
+        price_eur_col = pd.to_numeric(row.get("Price (EUR)"), errors="coerce")
+        if curr == "EUR":
+            price_eur = float(price_local) if pd.notna(price_local) else 0.0
+        elif pd.notna(price_eur_col):
+            price_eur = float(price_eur_col)
+        elif pd.notna(price_local):
+            price_eur = float(price_local) * _get_eur_rate(curr)
+        else:
+            price_eur = 0.0
+
+        fx_ratio = (
+            price_eur / float(price_local)
+            if pd.notna(price_local) and float(price_local) > 0 and price_eur > 0
+            else 1.0
+        )
+
+        pos_val_eur = round(shares * price_eur, 2)
+        cost_basis_eur = round(shares * avg_cost * fx_ratio, 2) if avg_cost > 0 else 0.0
+        pnl_eur = (
+            round(pos_val_eur - cost_basis_eur, 2) if cost_basis_eur > 0 else pd.NA
+        )
+        pnl_pct = (
+            round((pos_val_eur - cost_basis_eur) / cost_basis_eur * 100.0, 1)
+            if cost_basis_eur > 0
+            else pd.NA
+        )
+
+        rows.append(
+            {
+                "Company": row.get("Company", sym),
+                "Yahoo Symbol": sym,
+                "Mining Lifecycle": row.get("Mining Lifecycle", "N/A"),
+                "Commodity": row.get("Commodity", "N/A"),
+                "Buy Score": pd.to_numeric(row.get("Buy Score"), errors="coerce"),
+                "Dilution Risk": str(row.get("Dilution Risk", "N/A")),
+                "Metal Divergence": str(row.get("Metal Divergence", "N/A")),
+                "Price (EUR)": round(price_eur, 2) if price_eur > 0 else pd.NA,
+                "Shares": shares,
+                "Value (EUR)": pos_val_eur,
+                "Cost (EUR)": cost_basis_eur,
+                "P&L (EUR)": pnl_eur,
+                "P&L (%)": pnl_pct,
+                "Target (%)": target_w,
+            }
+        )
+
+    if not rows:
+        return pd.DataFrame(), summary
+
+    plan_df = pd.DataFrame(rows)
+    total_val = float(plan_df["Value (EUR)"].sum())
+    total_cost = float(plan_df["Cost (EUR)"].sum())
+    summary["total_value_eur"] = round(total_val, 2)
+    summary["total_cost_eur"] = round(total_cost, 2)
+    summary["has_holdings"] = total_val > 0 or (plan_df["Target (%)"] > 0).any()
+    if total_cost > 0:
+        summary["total_pnl_eur"] = round(total_val - total_cost, 2)
+        summary["total_pnl_pct"] = round(
+            (total_val - total_cost) / total_cost * 100.0, 1
+        )
+
+    if total_val > 0:
+        plan_df["Weight (%)"] = (plan_df["Value (EUR)"] / total_val * 100.0).round(1)
+    else:
+        plan_df["Weight (%)"] = 0.0
+
+    plan_df["Drift (%)"] = (plan_df["Target (%)"] - plan_df["Weight (%)"]).round(1)
+
+    # Smart capital deployment scoring: underweight drift + Buy Score + metal catch-up
+    alloc_weights: list[float] = []
+    for _, r in plan_df.iterrows():
+        dil = str(r["Dilution Risk"])
+        if dil.startswith("High"):
+            alloc_weights.append(0.0)
+            continue
+        score_val = float(r["Buy Score"]) if pd.notna(r["Buy Score"]) else 0.0
+        drift_val = float(r["Drift (%)"]) if pd.notna(r["Drift (%)"]) else 0.0
+        has_targets = (plan_df["Target (%)"] > 0).any()
+
+        if has_targets:
+            if drift_val <= 0 and score_val < 70:
+                alloc_weights.append(0.0)
+                continue
+            w = max(drift_val, 0.0) * 2.0 + max(score_val - 50.0, 0.0) / 10.0
+        else:
+            if score_val < 60 and r["Metal Divergence"] != "Lagging Metal (Setup)":
+                alloc_weights.append(0.0)
+                continue
+            w = max(score_val - 45.0, 1.0)
+            if r["Metal Divergence"] == "Lagging Metal (Setup)":
+                w *= 1.25
+        alloc_weights.append(w)
+
+    total_w = sum(alloc_weights)
+    deploy_amt = max(0.0, float(deploy_amount_eur or 0.0))
+    if total_w > 0 and deploy_amt > 0:
+        suggested_eur = [round(deploy_amt * (w / total_w), 2) for w in alloc_weights]
+    else:
+        suggested_eur = [0.0 for _ in alloc_weights]
+
+    plan_df["Deploy (EUR)"] = suggested_eur
+    plan_df["Est. Shares"] = [
+        round(eur / float(p), 2) if eur > 0 and pd.notna(p) and float(p) > 0 else 0.0
+        for eur, p in zip(suggested_eur, plan_df["Price (EUR)"])
+    ]
+    plan_df = plan_df.sort_values(
+        by=["Deploy (EUR)", "Buy Score"], ascending=[False, False], na_position="last"
+    ).reset_index(drop=True)
+    return plan_df, summary
+
+
 def _get_optional_metrics(
     info: dict,
     include_dividend: bool | None = None,
@@ -930,7 +1722,7 @@ def _get_optional_metrics(
     original_ticker: str = "",
     yahoo_symbol: str = "",
 ) -> dict:
-    """Fetch optional metrics: dividend yield, market cap, D/E, growth, margin, beta, sector, business model, lifecycle, commodity, cash runway."""
+    """Fetch optional metrics: dividend yield, market cap, D/E, growth, margin, beta, EV/EBITDA, FCF yield, sector, business model, lifecycle, commodity, cash runway."""
     result = {}
 
     # Use provided flags if given, otherwise fall back to module-level defaults
@@ -962,6 +1754,31 @@ def _get_optional_metrics(
     # Beta
     beta = info.get("beta")
     result["Beta"] = round(beta, 2) if beta else pd.NA
+
+    # Mining & cash-flow valuation multiples (EV/EBITDA, FCF Yield %, P/FCF)
+    ev_ebitda = info.get("enterpriseToEbitda")
+    result["EV/EBITDA"] = (
+        round(float(ev_ebitda), 2)
+        if isinstance(ev_ebitda, (int, float))
+        and not pd.isna(ev_ebitda)
+        and ev_ebitda > 0
+        else pd.NA
+    )
+
+    fcf = info.get("freeCashflow")
+    mcap_raw = info.get("marketCap")
+    if (
+        isinstance(fcf, (int, float))
+        and not pd.isna(fcf)
+        and isinstance(mcap_raw, (int, float))
+        and not pd.isna(mcap_raw)
+        and mcap_raw > 0
+    ):
+        result["FCF Yield (%)"] = round((float(fcf) / float(mcap_raw)) * 100.0, 2)
+        result["P/FCF"] = round(float(mcap_raw) / float(fcf), 2) if fcf > 0 else pd.NA
+    else:
+        result["FCF Yield (%)"] = pd.NA
+        result["P/FCF"] = pd.NA
 
     # Sector
     result["Sector"] = info.get("sector", "N/A") or "N/A"
@@ -1043,17 +1860,22 @@ def _calculate_buy_score(metrics: dict) -> tuple[int, str, list[str], list[str]]
     Compute a composite 0-100 Buying Opportunity Score, rating label,
     and lists of identified strengths and risk flags.
 
-    Pillars (25 pts each):
-    1. Valuation (P/E, PEG, P/S, P/B)
-    2. Trend & Momentum (SMA200, SMA50, Golden Cross, RSI)
-    3. Financial Health (Debt/Equity, Profit Margin, Revenue Growth)
-    4. Catalysts & Margin of Safety (Analyst Upside, Recommendation, 52W Low proximity)
+    Adapts weighting to the Lassonde Curve `Mining Lifecycle`:
+    - Junior Explorer / Developer: rewards Net Cash Backing, Cash Runway, low debt,
+      metal-lagging setups, and analyst catalysts rather than penalizing missing P/E or margins.
+    - Producer / Royalty & Streaming: incorporates EV/EBITDA and FCF Yield (%) alongside P/E,
+      margins, balance sheet health, and metal-relative positioning.
+    - Non-Mining / Generic: classic 4-pillar equity scoring (25 pts each).
     """
     score = 0
     strengths = []
     risks = []
 
+    lifecycle = str(metrics.get("Mining Lifecycle", ""))
+    biz_model = str(metrics.get("Business Model", ""))
     pe = metrics.get("P/E (KGV)")
+    ev_ebitda = metrics.get("EV/EBITDA")
+    fcf_yield = metrics.get("FCF Yield (%)")
     val_status = str(metrics.get("Valuation", ""))
     trend = str(metrics.get("Trend", ""))
     rsi = metrics.get("RSI")
@@ -1063,40 +1885,88 @@ def _calculate_buy_score(metrics: dict) -> tuple[int, str, list[str], list[str]]
     upside = metrics.get("Target Upside (%)")
     rec = str(metrics.get("Recommendation", ""))
     w52_low = metrics.get("52W Low (%)")
+    dilution = str(metrics.get("Dilution Risk", ""))
+    runway = metrics.get("Cash Runway (Mos)")
+    net_cash_pct = metrics.get("Net Cash Backing (%)")
+    metal_div = str(metrics.get("Metal Divergence", ""))
+    dilution_1y = metrics.get("Share Dilution 1Y (%)")
+    burn_trend = str(metrics.get("Burn Trend", ""))
+    insider_sig = str(metrics.get("Insider Signal", ""))
+
+    is_early_stage = lifecycle in ("Junior Explorer", "Developer")
+    is_cashflow_miner = lifecycle in ("Producer", "Royalty & Streaming")
 
     # ── 1. Valuation (max 25 pts) ──
     val_pts = 0
-    if isinstance(pe, (int, float)) and not pd.isna(pe) and pe > 0:
-        if pe <= 15:
-            val_pts += 18
-            strengths.append(f"Low P/E multiple ({pe:.1f})")
-        elif pe <= 25:
-            val_pts += 12
-        elif pe <= 35:
-            val_pts += 5
-        else:
-            risks.append(f"Elevated P/E multiple ({pe:.1f})")
+    if is_early_stage:
+        if isinstance(net_cash_pct, (int, float)) and not pd.isna(net_cash_pct):
+            if net_cash_pct >= 30.0:
+                val_pts += 15
+            elif net_cash_pct >= 15.0:
+                val_pts += 10
+            elif net_cash_pct > 0:
+                val_pts += 5
+        if "Cheap" in val_status:
+            val_pts += 10
+            strengths.append("Attractive asset/book valuation")
+        elif "Fair" in val_status or (
+            isinstance(upside, (int, float)) and not pd.isna(upside) and upside >= 30
+        ):
+            val_pts += 6
+    else:
+        if isinstance(pe, (int, float)) and not pd.isna(pe) and pe > 0:
+            if pe <= 15:
+                val_pts += 18 if not is_cashflow_miner else 14
+                strengths.append(f"Low P/E multiple ({pe:.1f})")
+            elif pe <= 25:
+                val_pts += 12 if not is_cashflow_miner else 9
+            elif pe <= 35:
+                val_pts += 5 if not is_cashflow_miner else 4
+            else:
+                risks.append(f"Elevated P/E multiple ({pe:.1f})")
 
-        if "PEG" in val_status:
-            if "Very Cheap" in val_status or "Good PEG" in val_status:
-                val_pts += 7
-                strengths.append("Attractive PEG growth ratio")
-            elif "High PEG" in val_status:
-                risks.append("High PEG ratio relative to growth")
-    elif "Cheap" in val_status:
-        val_pts += 15
-        strengths.append("Favorable asset/sales valuation")
-    elif "Fair" in val_status:
-        val_pts += 10
+            if "PEG" in val_status:
+                if "Very Cheap" in val_status or "Good PEG" in val_status:
+                    val_pts += 7 if not is_cashflow_miner else 5
+                    strengths.append("Attractive PEG growth ratio")
+                elif "High PEG" in val_status:
+                    risks.append("High PEG ratio relative to growth")
+        elif "Cheap" in val_status:
+            val_pts += 15 if not is_cashflow_miner else 11
+            strengths.append("Favorable asset/sales valuation")
+        elif "Fair" in val_status:
+            val_pts += 10 if not is_cashflow_miner else 7
+
+        if is_cashflow_miner:
+            if (
+                isinstance(ev_ebitda, (int, float))
+                and not pd.isna(ev_ebitda)
+                and ev_ebitda > 0
+            ):
+                if ev_ebitda <= 8.0:
+                    val_pts += 6
+                    strengths.append(f"Attractive EV/EBITDA ({ev_ebitda:.1f}x)")
+                elif ev_ebitda <= 12.0:
+                    val_pts += 3
+                elif ev_ebitda > 20.0:
+                    risks.append(f"Rich EV/EBITDA multiple ({ev_ebitda:.1f}x)")
+            if isinstance(fcf_yield, (int, float)) and not pd.isna(fcf_yield):
+                if fcf_yield >= 6.0:
+                    val_pts += 7
+                    strengths.append(f"Strong FCF yield ({fcf_yield:.1f}%)")
+                elif fcf_yield >= 3.0:
+                    val_pts += 4
+                elif fcf_yield < -5.0:
+                    risks.append(f"Negative FCF yield ({fcf_yield:.1f}%)")
     score += min(25, val_pts)
 
     # ── 2. Trend & Momentum (max 25 pts) ──
     trend_pts = 0
     if trend == "STRONG BUY":
-        trend_pts += 25
+        trend_pts += 25 if not (is_early_stage or is_cashflow_miner) else 22
         strengths.append("Strong Golden Cross trend alignment")
     elif trend == "BULLISH":
-        trend_pts += 18
+        trend_pts += 18 if not (is_early_stage or is_cashflow_miner) else 16
         strengths.append("Trading above 200-day moving average")
     elif trend == "OVERSOLD":
         trend_pts += 12
@@ -1111,36 +1981,66 @@ def _calculate_buy_score(metrics: dict) -> tuple[int, str, list[str], list[str]]
             trend_pts += 5
         elif rsi > 70:
             risks.append(f"Overbought RSI ({rsi:.1f})")
+
+    if metal_div == "Lagging Metal (Setup)":
+        trend_pts += 5
+        strengths.append("Lagging rising spot metal — catch-up setup")
+    elif metal_div == "Leading Metal":
+        trend_pts += 2
     score += min(25, trend_pts)
 
     # ── 3. Financial Health & Quality (max 25 pts) ──
     health_pts = 0
-    if isinstance(de, (int, float)) and not pd.isna(de):
-        if de <= 0.8:
-            health_pts += 10
-            strengths.append(f"Conservative debt profile (D/E {de:.2f})")
-        elif de <= 1.5:
-            health_pts += 6
-        else:
-            risks.append(f"Elevated debt-to-equity ({de:.2f})")
+    if is_early_stage:
+        if "Cash Flow +" in dilution:
+            health_pts += 15
+        elif isinstance(runway, (int, float)) and not pd.isna(runway):
+            if runway >= 36.0:
+                health_pts += 15
+            elif runway >= 24.0:
+                health_pts += 12
+            elif runway >= 12.0:
+                health_pts += 7
 
-    if isinstance(margin, (int, float)) and not pd.isna(margin):
-        if margin >= 20.0:
-            health_pts += 10
-            strengths.append(f"High profit margin ({margin:.1f}%)")
-        elif margin >= 8.0:
-            health_pts += 6
-        elif margin < 0:
-            risks.append(f"Negative profit margin ({margin:.1f}%)")
-
-    if isinstance(growth, (int, float)) and not pd.isna(growth):
-        if growth >= 15.0:
+        if isinstance(de, (int, float)) and not pd.isna(de):
+            if de <= 0.3:
+                health_pts += 10
+                strengths.append(f"Minimal leverage (D/E {de:.2f})")
+            elif de <= 0.8:
+                health_pts += 6
+            elif de > 1.5:
+                risks.append(f"Elevated debt-to-equity ({de:.2f})")
+        elif "High" not in dilution:
             health_pts += 5
-            strengths.append(f"Strong YoY revenue expansion ({growth:.1f}%)")
-        elif growth >= 0:
-            health_pts += 3
-        else:
-            risks.append(f"Contracting revenue ({growth:.1f}%)")
+    else:
+        if isinstance(de, (int, float)) and not pd.isna(de):
+            if de <= 0.8:
+                health_pts += 10
+                strengths.append(f"Conservative debt profile (D/E {de:.2f})")
+            elif de <= 1.5:
+                health_pts += 6
+            else:
+                risks.append(f"Elevated debt-to-equity ({de:.2f})")
+
+        margin_high = 35.0 if biz_model == "Royalty & Streaming" else 20.0
+        margin_mid = 18.0 if biz_model == "Royalty & Streaming" else 8.0
+        if isinstance(margin, (int, float)) and not pd.isna(margin):
+            if margin >= margin_high:
+                health_pts += 10
+                strengths.append(f"High profit margin ({margin:.1f}%)")
+            elif margin >= margin_mid:
+                health_pts += 6
+            elif margin < 0:
+                risks.append(f"Negative profit margin ({margin:.1f}%)")
+
+        if isinstance(growth, (int, float)) and not pd.isna(growth):
+            if growth >= 15.0:
+                health_pts += 5
+                strengths.append(f"Strong YoY revenue expansion ({growth:.1f}%)")
+            elif growth >= 0:
+                health_pts += 3
+            else:
+                risks.append(f"Contracting revenue ({growth:.1f}%)")
     score += min(25, health_pts)
 
     # ── 4. Catalysts & Margin of Safety (max 25 pts) ──
@@ -1164,11 +2064,18 @@ def _calculate_buy_score(metrics: dict) -> tuple[int, str, list[str], list[str]]
     if isinstance(w52_low, (int, float)) and not pd.isna(w52_low) and w52_low <= 10.0:
         cat_pts += 5
         strengths.append("Trading near 52-week support")
+
+    if insider_sig == "Strong Buying":
+        cat_pts += 5
+        strengths.append("Strong insider open-market buying (6M)")
+    elif insider_sig == "Net Buying":
+        cat_pts += 3
+        strengths.append("Net insider buying (6M)")
     score += min(25, cat_pts)
 
-    # ── Value Trap Detection ──
+    # ── Value Trap Detection (skip negative-margin flag for pre-revenue explorers) ──
     is_value_trap = False
-    if "Cheap" in val_status and trend in ["BEARISH", "HOLD"]:
+    if not is_early_stage and "Cheap" in val_status and trend in ["BEARISH", "HOLD"]:
         red_flags = 0
         if isinstance(de, (int, float)) and not pd.isna(de) and de > 2.0:
             red_flags += 1
@@ -1185,10 +2092,6 @@ def _calculate_buy_score(metrics: dict) -> tuple[int, str, list[str], list[str]]
             score = max(0, score - 20)
 
     # ── Mining & Dilution Risk Adjustments ──
-    dilution = str(metrics.get("Dilution Risk", ""))
-    runway = metrics.get("Cash Runway (Mos)")
-    net_cash_pct = metrics.get("Net Cash Backing (%)")
-
     if dilution.startswith("High"):
         if isinstance(runway, (int, float)) and not pd.isna(runway):
             risks.insert(
@@ -1208,6 +2111,22 @@ def _calculate_buy_score(metrics: dict) -> tuple[int, str, list[str], list[str]]
         strengths.append(
             f"Significant net cash backing ({net_cash_pct:.1f}% of market cap)"
         )
+
+    if isinstance(dilution_1y, (int, float)) and not pd.isna(dilution_1y):
+        if dilution_1y <= 2.0:
+            score = min(100, score + 3)
+            strengths.append(f"Disciplined share count ({dilution_1y:+.1f}% YoY)")
+        elif dilution_1y > 20.0:
+            score = max(0, score - 8)
+            risks.insert(
+                0, f"⚠️ Heavy Share Dilution (+{dilution_1y:.1f}% YoY shares)"
+            )
+
+    if burn_trend == "Accelerating Burn":
+        score = max(0, score - 4)
+        risks.append("Accelerating quarterly cash burn")
+    elif burn_trend == "Improving" and is_early_stage:
+        strengths.append("Improving quarterly cash burn")
 
     # Overall Opportunity Rating
     if is_value_trap:
@@ -1492,6 +2411,19 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
         "Dilution Risk": "N/A",
         "Cash Backing (%)": pd.NA,
         "Net Cash Backing (%)": pd.NA,
+        "EV/EBITDA": pd.NA,
+        "FCF Yield (%)": pd.NA,
+        "P/FCF": pd.NA,
+        "Metal Benchmark": "N/A",
+        "Metal Beta (90d)": pd.NA,
+        "Metal Corr (90d)": pd.NA,
+        "vs Metal 3M (%)": pd.NA,
+        "Metal Divergence": "N/A",
+        "Share Dilution 1Y (%)": pd.NA,
+        "Burn Trend": "N/A",
+        "Insider Signal": "N/A",
+        "Insider Net Shares (6M)": pd.NA,
+        "Insider Held (%)": pd.NA,
         "Key Strengths": "",
         "Key Risks": "",
     }
@@ -1593,6 +2525,15 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
             )
             w52 = _get_52w_metrics(info, curr_p)
             analyst = _get_analyst_metrics(info, curr_p)
+            metal_rel = calculate_metal_relative_metrics(
+                hist_short,
+                str(optional.get("Commodity", "N/A")),
+                dilution_risk=str(optional.get("Dilution Risk", "N/A")),
+            )
+            is_resource_stock = optional.get("Commodity") not in ("N/A", "Non-Resource")
+            dilution_insider = calculate_dilution_and_insider_signals(
+                ticker_obj, info=info, fetch_statements=is_resource_stock
+            )
 
             interim = {
                 "Price": curr_p,
@@ -1603,6 +2544,8 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
                 **w52,
                 **optional,
                 **analyst,
+                **metal_rel,
+                **dilution_insider,
             }
             buy_score, opp_rating, strengths, risks = _calculate_buy_score(interim)
             snowflake_metrics = {
@@ -1637,6 +2580,8 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
                 **analyst,
                 **w52,
                 **optional,
+                **metal_rel,
+                **dilution_insider,
                 "Key Strengths": "; ".join(strengths),
                 "Key Risks": "; ".join(risks),
                 "Status": "OK",
@@ -1719,6 +2664,15 @@ def analyze_tickers(ticker_tuples_list: list[tuple[str, str]]) -> pd.DataFrame:
             "SMA50",
             "RSI",
             "P/E (KGV)",
+            "EV/EBITDA",
+            "FCF Yield (%)",
+            "P/FCF",
+            "Metal Beta (90d)",
+            "Metal Corr (90d)",
+            "vs Metal 3M (%)",
+            "Share Dilution 1Y (%)",
+            "Insider Net Shares (6M)",
+            "Insider Held (%)",
             "Buy Score",
             "Target Price",
             "Target Upside (%)",

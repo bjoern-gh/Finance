@@ -28,9 +28,12 @@ except ImportError:
 
 import portfolio_manager as pm
 from financial_analyzer import (
+    COMMODITY_BENCHMARK_MAP,
     analyze_tickers,
+    calculate_capital_allocation_plan,
     format_large_number,
     get_financial_metrics,
+    get_precious_metals_macro,
     get_price_history,
     parse_and_convert_tickers,
 )
@@ -164,6 +167,12 @@ def get_single_ticker_metrics_cached(yahoo_symbol: str) -> dict:
     return get_financial_metrics((yahoo_symbol, yahoo_symbol))
 
 
+@st.cache_data(ttl=300, max_entries=5)
+def get_precious_metals_macro_cached(period: str = "1y") -> dict:
+    """Fetch and cache precious metals spot/ETF macro benchmarks and ratios."""
+    return get_precious_metals_macro(period=period)
+
+
 # ── Styling helpers ───────────────────────────────────────────────────────────
 
 TREND_COLORS = {
@@ -202,6 +211,10 @@ KNOWN_FLOAT_COLUMNS = {
     "SMA50",
     "RSI",
     "P/E (KGV)",
+    "EV/EBITDA",
+    "P/FCF",
+    "Metal Beta (90d)",
+    "Metal Corr (90d)",
     "52W High (%)",
     "52W Low (%)",
     "D/E Ratio",
@@ -277,11 +290,47 @@ def get_column_config(df: pd.DataFrame) -> dict:
             )
             continue
 
+        if col == "FCF Yield (%)":
+            config[col] = st.column_config.NumberColumn(
+                "FCF Yield",
+                help="Free Cash Flow as a percentage of Market Cap",
+                format="%.1f%%",
+            )
+            continue
+
+        if col == "vs Metal 3M (%)":
+            config[col] = st.column_config.NumberColumn(
+                "vs Metal 3M",
+                help="3-month stock return minus underlying commodity return",
+                format="%.1f%%",
+            )
+            continue
+
+        if col in ["Share Dilution 1Y (%)", "Insider Held (%)"]:
+            config[col] = st.column_config.NumberColumn(
+                col.replace(" (%)", ""),
+                help="YoY change in share count or insider ownership %",
+                format="%.1f%%",
+            )
+            continue
+
+        if col == "Insider Net Shares (6M)":
+            config[col] = st.column_config.NumberColumn(
+                "Insider Net (6M)",
+                help="Net shares purchased (sold) by insiders over the last 6 months",
+                format="%.0f",
+            )
+            continue
+
         if col in [
             "Mining Lifecycle",
             "Commodity",
             "Commodity Category",
             "Dilution Risk",
+            "Metal Benchmark",
+            "Metal Divergence",
+            "Burn Trend",
+            "Insider Signal",
         ]:
             config[col] = st.column_config.TextColumn(
                 col,
@@ -387,6 +436,67 @@ def style_dataframe(df: pd.DataFrame):
             return "background-color: #fff3e0; color: #e65100; font-weight: bold;"
         return ""
 
+    def color_metal_divergence(val):
+        v = str(val)
+        if v == "Lagging Metal (Setup)":
+            return "background-color: #00695c; color: white; font-weight: bold;"
+        elif v == "Lagging (Dilution Risk)":
+            return "background-color: #e65100; color: white;"
+        elif v == "Leading Metal":
+            return "color: #4caf50; font-weight: bold;"
+        return ""
+
+    def color_fcf_yield(val):
+        try:
+            v = float(val)
+            if v >= 5.0:
+                return "color: #4caf50; font-weight: bold;"
+            elif v < 0:
+                return "color: #f44336;"
+        except (TypeError, ValueError):
+            pass
+        return ""
+
+    def color_vs_metal(val):
+        try:
+            v = float(val)
+            if v <= -5.0:
+                return "color: #29b6f6; font-weight: bold;"
+            elif v >= 5.0:
+                return "color: #4caf50;"
+        except (TypeError, ValueError):
+            pass
+        return ""
+
+    def color_share_dilution(val):
+        try:
+            v = float(val)
+            if v > 20.0:
+                return "background-color: #b71c1c; color: white; font-weight: bold;"
+            elif v <= 2.0:
+                return "color: #4caf50; font-weight: bold;"
+        except (TypeError, ValueError):
+            pass
+        return ""
+
+    def color_insider_signal(val):
+        v = str(val)
+        if v == "Strong Buying":
+            return "background-color: #1b5e20; color: white; font-weight: bold;"
+        elif v == "Net Buying":
+            return "color: #4caf50; font-weight: bold;"
+        elif v == "Net Selling":
+            return "color: #ff9800;"
+        return ""
+
+    def color_burn_trend(val):
+        v = str(val)
+        if v == "Accelerating Burn":
+            return "color: #f44336; font-weight: bold;"
+        elif v in ("Improving", "Cash Flow +"):
+            return "color: #4caf50;"
+        return ""
+
     styler = df.style
     if "Buy Score" in df.columns:
         styler = styler.map(color_buy_score, subset=["Buy Score"])
@@ -406,6 +516,18 @@ def style_dataframe(df: pd.DataFrame):
         styler = styler.map(color_52w_low, subset=["52W Low (%)"])
     if "Business Model" in df.columns:
         styler = styler.map(color_business_model, subset=["Business Model"])
+    if "Metal Divergence" in df.columns:
+        styler = styler.map(color_metal_divergence, subset=["Metal Divergence"])
+    if "FCF Yield (%)" in df.columns:
+        styler = styler.map(color_fcf_yield, subset=["FCF Yield (%)"])
+    if "vs Metal 3M (%)" in df.columns:
+        styler = styler.map(color_vs_metal, subset=["vs Metal 3M (%)"])
+    if "Share Dilution 1Y (%)" in df.columns:
+        styler = styler.map(color_share_dilution, subset=["Share Dilution 1Y (%)"])
+    if "Insider Signal" in df.columns:
+        styler = styler.map(color_insider_signal, subset=["Insider Signal"])
+    if "Burn Trend" in df.columns:
+        styler = styler.map(color_burn_trend, subset=["Burn Trend"])
 
     # Automatic formatting as default:
     # Shorten values to 2 digits after separator (e.g. 1.20 not 1.200000)
@@ -605,6 +727,102 @@ def build_snowflake_radar(
     return fig
 
 
+def build_metal_comparison_chart(
+    yahoo_symbol: str,
+    company_name: str,
+    benchmark_symbol: str,
+    period: str,
+) -> go.Figure | None:
+    """Build an indexed (base=100) relative performance & stock/metal ratio chart."""
+    stock_hist = get_price_history_cached(yahoo_symbol, period)
+    metal_hist = get_price_history_cached(benchmark_symbol, period)
+    if stock_hist.empty or metal_hist.empty:
+        return None
+
+    s_close = stock_hist["Close"].copy()
+    m_close = metal_hist["Close"].copy()
+    if isinstance(s_close.index, pd.DatetimeIndex) and s_close.index.tz is not None:
+        s_close.index = s_close.index.tz_localize(None)
+    if isinstance(m_close.index, pd.DatetimeIndex) and m_close.index.tz is not None:
+        m_close.index = m_close.index.tz_localize(None)
+    s_close.index = s_close.index.normalize()
+    m_close.index = m_close.index.normalize()
+
+    aligned = pd.concat(
+        [s_close.rename("stock"), m_close.rename("metal")], axis=1, join="inner"
+    ).dropna()
+    if len(aligned) < 2:
+        return None
+
+    s_idx = aligned["stock"] / aligned["stock"].iloc[0] * 100.0
+    m_idx = aligned["metal"] / aligned["metal"].iloc[0] * 100.0
+    rel_ratio = (s_idx / m_idx) * 100.0
+
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        row_heights=[0.65, 0.35],
+        vertical_spacing=0.06,
+        subplot_titles=(
+            f"Indexed performance (Base = 100): {company_name} vs. {benchmark_symbol}",
+            f"Relative strength ({yahoo_symbol} / {benchmark_symbol}, Base = 100)",
+        ),
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=aligned.index,
+            y=s_idx,
+            name=yahoo_symbol,
+            line={"color": "#38bdf8", "width": 2},
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=aligned.index,
+            y=m_idx,
+            name=benchmark_symbol,
+            line={"color": "#f59e0b", "width": 2},
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=aligned.index,
+            y=rel_ratio,
+            name="Relative Strength",
+            line={"color": "#4caf50", "width": 1.8},
+            fill="tozeroy",
+            fillcolor="rgba(76, 175, 80, 0.12)",
+        ),
+        row=2,
+        col=1,
+    )
+    fig.add_hline(y=100, line_dash="dash", line_color="#94a3b8", row=2, col=1)
+    fig.update_layout(
+        height=460,
+        template="plotly_dark",
+        font={"family": "Inter, -apple-system, BlinkMacSystemFont, sans-serif"},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        hovermode="x unified",
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.04,
+            "xanchor": "right",
+            "x": 1,
+        },
+        margin={"l": 0, "r": 0, "t": 40, "b": 0},
+    )
+    fig.update_xaxes(gridcolor="rgba(148, 163, 184, 0.15)")
+    fig.update_yaxes(gridcolor="rgba(148, 163, 184, 0.15)")
+    return fig
+
+
 def render_resource_badges_and_metrics(row: dict):
     """Render Simply Wall St / Mining lifecycle badges and cash runway metrics if applicable."""
     badge_parts = []
@@ -656,6 +874,77 @@ def render_resource_badges_and_metrics(row: dict):
 
     if badge_parts:
         st.markdown(" ".join(badge_parts))
+
+    div_val = row.get("Metal Divergence")
+    vs_metal_val = row.get("vs Metal 3M (%)")
+    metal_beta = row.get("Metal Beta (90d)")
+    fcf_yield = row.get("FCF Yield (%)")
+    ev_ebitda = row.get("EV/EBITDA")
+
+    if div_val == "Lagging Metal (Setup)":
+        st.markdown(
+            ":teal-badge[:material/trending_up: Catch-up setup: lagging rising spot metal]"
+        )
+    elif div_val == "Leading Metal":
+        st.markdown(":green-badge[:material/bolt: Outperforming spot metal (3M)]")
+
+    insider_sig = row.get("Insider Signal")
+    dil_1y = row.get("Share Dilution 1Y (%)")
+    burn_trend = row.get("Burn Trend")
+    insider_held = row.get("Insider Held (%)")
+
+    signal_badges = []
+    if insider_sig in ("Strong Buying", "Net Buying"):
+        signal_badges.append(
+            f":green-badge[:material/person_check: Insider: {insider_sig}]"
+        )
+    if pd.notna(dil_1y) and isinstance(dil_1y, (int, float)) and dil_1y > 20.0:
+        signal_badges.append(
+            f":red-badge[:material/layers: YoY Dilution: +{dil_1y:.1f}%]"
+        )
+    if pd.notna(insider_held) and isinstance(insider_held, (int, float)) and insider_held >= 10.0:
+        signal_badges.append(
+            f":blue-badge[:material/verified_user: Insider Ownership: {insider_held:.1f}%]"
+        )
+    if signal_badges:
+        st.markdown(" ".join(signal_badges))
+
+    has_metal_or_cf = any(
+        pd.notna(v) for v in (fcf_yield, ev_ebitda, metal_beta, vs_metal_val)
+    )
+    if has_metal_or_cf:
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        mc1.metric(
+            "EV/EBITDA",
+            f"{float(ev_ebitda):.2f}x" if pd.notna(ev_ebitda) else "N/A",
+        )
+        mc2.metric(
+            "FCF yield",
+            f"{float(fcf_yield):.1f}%" if pd.notna(fcf_yield) else "N/A",
+        )
+        mc3.metric(
+            "Metal beta (90d)",
+            f"{float(metal_beta):.2f}" if pd.notna(metal_beta) else "N/A",
+        )
+        mc4.metric(
+            "vs. metal (3M)",
+            f"{float(vs_metal_val):+.1f}%" if pd.notna(vs_metal_val) else "N/A",
+        )
+
+    if any(
+        (pd.notna(v) and v != "N/A") for v in (dil_1y, burn_trend, insider_sig)
+    ):
+        di1, di2, di3, di4 = st.columns(4)
+        di1.metric(
+            "Share dilution (1Y)",
+            f"{float(dil_1y):+.1f}%" if pd.notna(dil_1y) else "N/A",
+        )
+        di2.metric("Burn trend", str(burn_trend) if pd.notna(burn_trend) else "N/A")
+        di3.metric("Insider signal", str(insider_sig) if pd.notna(insider_sig) else "N/A")
+        di4.metric(
+            "Insider held",
+            f"{float(insider_held):.1f}%" if pd.notna(insider_held) else "N/A",
+        )
 
     runway_val = row.get("Cash Runway (Mos)")
     if pd.notna(runway_val) or (
@@ -996,6 +1285,25 @@ def render_build_tab():
                 ("TSX:OR", "OR.TO", "Osisko Gold Royalties"),
                 ("TSX:MTA", "MTA.TO", "Metalla Royalty"),
             ],
+            ":material/factory: Precious metal producers": [
+                ("NEM", "NEM", "Newmont Corporation"),
+                ("AEM", "AEM", "Agnico Eagle Mines"),
+                ("KGC", "KGC", "Kinross Gold"),
+                ("PAAS", "PAAS", "Pan American Silver"),
+                ("AGI", "AGI", "Alamos Gold"),
+                ("HL", "HL", "Hecla Mining"),
+                ("CDE", "CDE", "Coeur Mining"),
+                ("SVM", "SVM", "Silvercorp Metals"),
+            ],
+            ":material/terrain: Silver & junior explorers": [
+                ("EXK", "EXK", "Endeavour Silver"),
+                ("ASM", "ASM", "Avino Silver & Gold"),
+                ("TSX:SKE", "SKE.TO", "Skeena Resources"),
+                ("CVE:ABRA", "ABRA.V", "AbraSilver Resource"),
+                ("CVE:BYN", "BYN.V", "Banyan Gold"),
+                ("CVE:AAG", "AAG.V", "Aftermath Silver"),
+                ("CVE:AZT", "AZT.V", "Aztec Minerals"),
+            ],
             ":material/shield: Dividend aristocrats": [
                 ("JNJ", "JNJ", "Johnson & Johnson"),
                 ("PG", "PG", "Procter & Gamble"),
@@ -1027,9 +1335,9 @@ def render_build_tab():
             ],
         }
 
-        b_cols = st.columns(len(curated_baskets))
+        b_cols = st.columns(3)
         for idx, (b_name, b_tickers) in enumerate(curated_baskets.items()):
-            with b_cols[idx]:
+            with b_cols[idx % 3]:
                 st.markdown(f"**{b_name}**")
                 st.caption(f"{len(b_tickers)} stocks")
                 if st.button(
@@ -1045,7 +1353,7 @@ def render_build_tab():
                     st.success(f"Added {added} stocks from {b_name}!")
                     st.rerun()
 
-    # ── Current portfolio list ──
+    # ── Current portfolio list & optional holdings sizing ──
     with st.container(border=True):
         st.subheader(
             f":material/list_alt: Current portfolio — {portfolio_name} ({len(tickers)} stocks)"
@@ -1065,6 +1373,60 @@ def render_build_tab():
                 ):
                     pm.remove_ticker(portfolio_name, t["yahoo"])
                     st.session_state.analysis_results = None
+                    st.rerun()
+
+            with st.expander(
+                ":material/account_balance_wallet: Holdings & target weights (optional)",
+                expanded=False,
+            ):
+                st.caption(
+                    "Optionally enter your shares, average buy price (in stock currency), "
+                    "and target portfolio weight (%) to unlock unrealized P&L and the Deploy €X planner."
+                )
+                holdings_df = pd.DataFrame(
+                    [
+                        {
+                            "yahoo": t["yahoo"],
+                            "Company": t.get("display_name") or t["original"],
+                            "shares": float(t.get("shares") or 0.0),
+                            "avg_cost": float(t.get("avg_cost") or 0.0),
+                            "target_weight": float(t.get("target_weight") or 0.0),
+                        }
+                        for t in tickers
+                    ]
+                )
+                edited_holdings = st.data_editor(
+                    holdings_df,
+                    key=f"holdings_editor_{portfolio_name}",
+                    disabled=["yahoo", "Company"],
+                    column_config={
+                        "yahoo": st.column_config.TextColumn("Symbol"),
+                        "Company": st.column_config.TextColumn("Company"),
+                        "shares": st.column_config.NumberColumn(
+                            "Shares", min_value=0.0, step=1.0, format="%.2f"
+                        ),
+                        "avg_cost": st.column_config.NumberColumn(
+                            "Avg Cost", min_value=0.0, step=0.1, format="%.2f"
+                        ),
+                        "target_weight": st.column_config.NumberColumn(
+                            "Target Weight (%)",
+                            min_value=0.0,
+                            max_value=100.0,
+                            step=1.0,
+                            format="%.1f%%",
+                        ),
+                    },
+                    width="stretch",
+                    hide_index=True,
+                )
+                if st.button(
+                    ":material/save: Save holdings & target weights",
+                    key=f"save_holdings_{portfolio_name}",
+                ):
+                    pm.bulk_update_holdings(
+                        portfolio_name, edited_holdings.to_dict(orient="records")
+                    )
+                    st.success("Saved holdings & target weights.")
                     st.rerun()
 
     # ── Portfolio export / import ──
@@ -1154,7 +1516,125 @@ def render_build_tab():
 # ── Tab: Analysis ─────────────────────────────────────────────────────────────
 
 
+@st.fragment
+def render_macro_pulse():
+    """Render live Precious Metals Macro Pulse (spot prices, GSR, miner spreads)."""
+    show_macro = st.toggle(
+        ":material/diamond: Precious metals macro pulse (Spot, Gold/Silver ratio & miner spreads)",
+        value=True,
+        key="show_macro_pulse",
+    )
+    if not show_macro:
+        return
+
+    with st.spinner("Loading precious metals macro pulse..."):
+        macro = get_precious_metals_macro_cached("1y")
+
+    by_sym = macro.get("by_symbol", {})
+    ratios = macro.get("ratios", {})
+    signals = macro.get("signals", [])
+
+    if not by_sym:
+        return
+
+    with st.container(border=True):
+        st.caption(
+            "Spot futures & mining ETFs (1M change & 30-day trend sparkline) · Cached 5 min"
+        )
+        m_cols = st.columns(5)
+
+        # Row 1: Gold, Silver, Platinum, Gold/Silver Ratio, DXY
+        for idx, sym in enumerate(["GC=F", "SI=F", "PL=F"]):
+            b = by_sym.get(sym, {})
+            if b.get("status") == "OK" and b.get("price") is not None:
+                chg_1m = b.get("chg_1m_pct")
+                eur_p = b.get("price_eur")
+                val_str = (
+                    f"${b['price']:,.2f} (€{eur_p:,.0f})"
+                    if eur_p is not None
+                    else f"${b['price']:,.2f}"
+                )
+                m_cols[idx].metric(
+                    f"{b['name']} · {b.get('trend', '')}",
+                    val_str,
+                    delta=f"{chg_1m:+.1f}% (1M)" if chg_1m is not None else None,
+                    chart_data=b.get("sparkline") or None,
+                    chart_type="line",
+                    border=True,
+                    height="stretch",
+                )
+            else:
+                m_cols[idx].metric(
+                    b.get("name", sym), "N/A", border=True, height="stretch"
+                )
+
+        gsr = ratios.get("gold_silver_ratio")
+        gsr_sig = ratios.get("gsr_signal", "")
+        m_cols[3].metric(
+            "Gold / Silver ratio",
+            f"{gsr:.1f}x" if gsr is not None else "N/A",
+            delta=gsr_sig or None,
+            delta_color="off",
+            border=True,
+            height="stretch",
+        )
+
+        dxy = by_sym.get("DX-Y.NYB", {})
+        if dxy.get("status") == "OK" and dxy.get("price") is not None:
+            dxy_1m = dxy.get("chg_1m_pct")
+            m_cols[4].metric(
+                f"DXY · {dxy.get('trend', '')}",
+                f"{dxy['price']:.2f}",
+                delta=f"{dxy_1m:+.1f}% (1M)" if dxy_1m is not None else None,
+                delta_color="inverse",
+                chart_data=dxy.get("sparkline") or None,
+                chart_type="line",
+                border=True,
+                height="stretch",
+            )
+        else:
+            m_cols[4].metric("US Dollar (DXY)", "N/A", border=True, height="stretch")
+
+        # Row 2: Miner ETFs & Spot vs. Miner Spreads
+        etf_cols = st.columns(4)
+        etf_specs = [
+            ("GDX", "gdx_gold_1m_spread", "vs Gold 1M"),
+            ("GDXJ", "gdxj_gdx_1m_spread", "vs GDX 1M"),
+            ("SIL", "sil_silver_1m_spread", "vs Silver 1M"),
+            ("HG=F", None, None),
+        ]
+        for col, (sym, spread_key, spread_lbl) in zip(etf_cols, etf_specs):
+            b = by_sym.get(sym, {})
+            if b.get("status") == "OK" and b.get("price") is not None:
+                chg_1m = b.get("chg_1m_pct")
+                spread_val = ratios.get(spread_key) if spread_key else None
+                delta_parts = []
+                if chg_1m is not None:
+                    delta_parts.append(f"{chg_1m:+.1f}% (1M)")
+                if spread_val is not None:
+                    delta_parts.append(f"{spread_lbl}: {spread_val:+.1f}%")
+                col.metric(
+                    f"{b['name']}",
+                    f"${b['price']:,.2f}",
+                    delta=" · ".join(delta_parts) if delta_parts else None,
+                    chart_data=b.get("sparkline") or None,
+                    chart_type="line",
+                    border=True,
+                    height="stretch",
+                )
+            else:
+                col.metric(b.get("name", sym), "N/A", border=True, height="stretch")
+
+        if signals:
+            st.info(
+                " · ".join(signals),
+                icon=":material/lightbulb:",
+            )
+
+
 def render_analysis_tab():
+    render_macro_pulse()
+
     if not st.session_state.current_portfolio:
         st.info("Create a portfolio first.")
         return
@@ -1213,6 +1693,14 @@ def render_analysis_results(
             "Snowflake Score",
             "Opportunity Rating",
             "Target Upside (%)",
+            "EV/EBITDA",
+            "FCF Yield (%)",
+            "Metal Beta (90d)",
+            "vs Metal 3M (%)",
+            "Metal Divergence",
+            "Share Dilution 1Y (%)",
+            "Burn Trend",
+            "Insider Signal",
             "Cash Runway (Mos)",
             "Dilution Risk",
             "Net Cash Backing (%)",
@@ -1386,6 +1874,9 @@ def render_analysis_results(
             opp_views = [
                 "All opportunities",
                 "Top confluence (Score ≥ 75)",
+                "Metal laggards (Catch-up)",
+                "Insider net buying",
+                "Low-dilution juniors",
                 "High upside (> 20%)",
                 "Value bargains (P/E < 15)",
             ]
@@ -1410,6 +1901,42 @@ def render_analysis_results(
                 display_rec_df = display_rec_df[
                     pd.to_numeric(display_rec_df["Buy Score"], errors="coerce") >= 75
                 ]
+            elif (
+                selected_opp_view == "Metal laggards (Catch-up)"
+                and "Metal Divergence" in view_df.columns
+            ):
+                display_rec_df = view_df[
+                    view_df["Metal Divergence"] == "Lagging Metal (Setup)"
+                ].copy()
+                if has_score:
+                    display_rec_df = display_rec_df.sort_values(
+                        by="Buy Score", ascending=False, na_position="last"
+                    )
+            elif (
+                selected_opp_view == "Insider net buying"
+                and "Insider Signal" in view_df.columns
+            ):
+                display_rec_df = view_df[
+                    view_df["Insider Signal"].isin(["Strong Buying", "Net Buying"])
+                ].copy()
+                if has_score:
+                    display_rec_df = display_rec_df.sort_values(
+                        by="Buy Score", ascending=False, na_position="last"
+                    )
+            elif (
+                selected_opp_view == "Low-dilution juniors"
+                and "Mining Lifecycle" in view_df.columns
+            ):
+                display_rec_df = view_df[
+                    view_df["Mining Lifecycle"].isin(["Junior Explorer", "Developer"])
+                    & ~view_df["Dilution Risk"]
+                    .astype(str)
+                    .str.startswith("High")
+                ].copy()
+                if has_score:
+                    display_rec_df = display_rec_df.sort_values(
+                        by="Buy Score", ascending=False, na_position="last"
+                    )
             elif (
                 selected_opp_view == "High upside (> 20%)"
                 and "Target Upside (%)" in display_rec_df.columns
@@ -1549,6 +2076,55 @@ def render_analysis_results(
                 )
 
         st.subheader(":material/table_chart: Full Portfolio Analysis")
+        if (
+            "Mining Lifecycle" in view_df.columns
+            and "Commodity" in view_df.columns
+            and not view_df[
+                ~view_df["Mining Lifecycle"].isin(["N/A", "Non-Mining"])
+            ].empty
+        ):
+            with st.expander(
+                ":material/pie_chart: Resource portfolio exposure (Lassonde stage & commodity mix)",
+                expanded=False,
+            ):
+                exp1, exp2 = st.columns(2)
+                lc_counts = (
+                    view_df[~view_df["Mining Lifecycle"].isin(["N/A", "Non-Mining"])][
+                        "Mining Lifecycle"
+                    ]
+                    .value_counts()
+                    .rename_axis("Stage")
+                    .reset_index(name="Count")
+                )
+                comm_counts = (
+                    view_df[~view_df["Commodity"].isin(["N/A", "Non-Resource"])][
+                        "Commodity"
+                    ]
+                    .value_counts()
+                    .rename_axis("Commodity")
+                    .reset_index(name="Count")
+                )
+                with exp1:
+                    st.caption("Lassonde curve stages")
+                    if not lc_counts.empty:
+                        st.bar_chart(
+                            lc_counts,
+                            x="Stage",
+                            y="Count",
+                            horizontal=True,
+                            alt="Mining lifecycle stage distribution",
+                        )
+                with exp2:
+                    st.caption("Primary commodity exposure")
+                    if not comm_counts.empty:
+                        st.bar_chart(
+                            comm_counts,
+                            x="Commodity",
+                            y="Count",
+                            horizontal=True,
+                            alt="Commodity exposure distribution",
+                        )
+
         styled = style_dataframe(view_df[existing_cols])
         st.dataframe(
             styled,
@@ -1556,6 +2132,72 @@ def render_analysis_results(
             width="stretch",
             hide_index=True,
         )
+
+        # ── Capital Allocation & Deploy Planner ──
+        with st.expander(
+            ":material/savings: Capital allocation & deploy planner (EUR)",
+            expanded=False,
+        ):
+            deploy_col, _ = st.columns([1.5, 3.5])
+            deploy_eur = deploy_col.number_input(
+                "Capital to deploy (EUR)",
+                min_value=0.0,
+                value=1000.0,
+                step=250.0,
+                key=f"deploy_eur_{portfolio_name}",
+            )
+            portfolio_tickers = pm.load_portfolio(portfolio_name).get("tickers", [])
+            alloc_df, alloc_summary = calculate_capital_allocation_plan(
+                success_df, portfolio_tickers, deploy_amount_eur=deploy_eur
+            )
+            if not alloc_df.empty:
+                if alloc_summary["total_value_eur"] > 0:
+                    s1, s2, s3 = st.columns(3)
+                    s1.metric(
+                        "Portfolio value",
+                        f"€{alloc_summary['total_value_eur']:,.2f}",
+                    )
+                    s2.metric(
+                        "Cost basis",
+                        f"€{alloc_summary['total_cost_eur']:,.2f}"
+                        if alloc_summary["total_cost_eur"] > 0
+                        else "N/A",
+                    )
+                    pnl_e = alloc_summary["total_pnl_eur"]
+                    pnl_p = alloc_summary["total_pnl_pct"]
+                    s3.metric(
+                        "Unrealized P&L",
+                        f"€{pnl_e:,.2f}" if alloc_summary["total_cost_eur"] > 0 else "N/A",
+                        delta=f"{pnl_p:+.1f}%"
+                        if alloc_summary["total_cost_eur"] > 0
+                        else None,
+                    )
+                else:
+                    st.caption(
+                        "Tip: Add shares & target weights in **Build portfolio** to track P&L and weight drift. "
+                        "Allocation below currently ranks top low-dilution opportunities."
+                    )
+
+                alloc_cfg = {
+                    "Price (EUR)": st.column_config.NumberColumn(format="€%.2f"),
+                    "Shares": st.column_config.NumberColumn(format="%.2f"),
+                    "Value (EUR)": st.column_config.NumberColumn(format="€%.2f"),
+                    "Cost (EUR)": st.column_config.NumberColumn(format="€%.2f"),
+                    "P&L (EUR)": st.column_config.NumberColumn(format="€%.2f"),
+                    "P&L (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    "Weight (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    "Target (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    "Drift (%)": st.column_config.NumberColumn(format="%.1f%%"),
+                    "Deploy (EUR)": st.column_config.NumberColumn(format="€%.2f"),
+                    "Est. Shares": st.column_config.NumberColumn(format="%.2f"),
+                    "Buy Score": st.column_config.NumberColumn(format="%.0f"),
+                }
+                st.dataframe(
+                    alloc_df,
+                    column_config=alloc_cfg,
+                    width="stretch",
+                    hide_index=True,
+                )
 
         # ── Download buttons ──
         dl1, dl2, _ = st.columns([1, 1, 4])
@@ -1614,7 +2256,7 @@ def render_charts_tab():
         for t in tickers
     }
 
-    c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
+    c1, c2, c3 = st.columns([2.6, 2.0, 1.4], vertical_alignment="bottom")
     selected_label = c1.selectbox("Select stock", list(options.keys()))
     period = c2.segmented_control(
         "Period",
@@ -1624,6 +2266,12 @@ def render_charts_tab():
     )
     if not period:
         period = "1y"
+    compare_metal = c3.toggle(
+        "Compare vs. metal",
+        value=False,
+        key="chart_compare_metal",
+        help="Overlay normalized performance against the primary commodity benchmark (Gold/Silver/Platinum/Copper)",
+    )
 
     yahoo_symbol = options[selected_label]
     company_name = selected_label.split("(")[0].strip()
@@ -1694,6 +2342,20 @@ def render_charts_tab():
         st.plotly_chart(fig, width="stretch")
     else:
         st.error(f"Could not load chart data for {yahoo_symbol}.")
+
+    if compare_metal:
+        commodity = r.get("Commodity", "Gold") if isinstance(r, dict) else "Gold"
+        benchmark_sym = COMMODITY_BENCHMARK_MAP.get(str(commodity), "GC=F")
+        with st.spinner(f"Comparing {yahoo_symbol} vs. {benchmark_sym}..."):
+            comp_fig = build_metal_comparison_chart(
+                yahoo_symbol, company_name, benchmark_sym, period
+            )
+        if comp_fig:
+            st.plotly_chart(comp_fig, width="stretch")
+        else:
+            st.info(
+                f"Not enough overlapping data to compare {yahoo_symbol} with {benchmark_sym}."
+            )
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────

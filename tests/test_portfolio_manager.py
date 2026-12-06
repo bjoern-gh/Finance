@@ -110,3 +110,33 @@ def test_add_and_remove_ticker(temp_portfolios_dir):
     loaded_after = pm.load_portfolio("Watchlist")
     assert len(loaded_after["tickers"]) == 1
     assert loaded_after["tickers"][0]["yahoo"] == "TSLA"
+
+
+def test_update_ticker_holdings_and_bulk_update(temp_portfolios_dir):
+    pm.save_portfolio(
+        "Metals",
+        [
+            {"original": "WPM", "yahoo": "WPM", "display_name": "Wheaton"},
+            {"original": "NEM", "yahoo": "NEM", "display_name": "Newmont"},
+        ],
+    )
+
+    ok = pm.update_ticker_holdings("Metals", "WPM", shares=12.5, avg_cost=48.0, target_weight=40.0)
+    assert ok is True
+    assert pm.update_ticker_holdings("Metals", "MISSING", shares=5.0) is False
+
+    loaded = pm.load_portfolio("Metals")
+    wpm = next(t for t in loaded["tickers"] if t["yahoo"] == "WPM")
+    assert wpm["shares"] == 12.5
+    assert wpm["avg_cost"] == 48.0
+    assert wpm["target_weight"] == 40.0
+
+    changed = pm.bulk_update_holdings(
+        "Metals",
+        [{"yahoo": "NEM", "shares": 20.0, "avg_cost": 42.5, "target_weight": 60.0}],
+    )
+    assert changed is True
+    loaded2 = pm.load_portfolio("Metals")
+    nem = next(t for t in loaded2["tickers"] if t["yahoo"] == "NEM")
+    assert nem["shares"] == 20.0
+    assert nem["target_weight"] == 60.0

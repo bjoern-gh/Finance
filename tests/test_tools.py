@@ -158,3 +158,18 @@ def test_tools_run_bulk_analysis(tmp_path, monkeypatch):
         res = tools.run_bulk_analysis("Tech")
         assert "Apple Inc." in res
         assert "Buy Score=85/100" in res
+
+
+def test_tools_get_macro_pulse_summary():
+    mock_macro = {
+        "by_symbol": {
+            "GC=F": {"name": "Gold", "status": "OK", "price": 2650.0, "chg_1m_pct": 4.0, "trend": "BULLISH"},
+            "SI=F": {"name": "Silver", "status": "OK", "price": 31.0, "chg_1m_pct": 2.5, "trend": "BULLISH"},
+        },
+        "ratios": {"gold_silver_ratio": 85.48, "gsr_signal": "Silver Cheap (>80)"},
+        "signals": ["Gold/Silver Ratio at 85.5 (>80): Silver historically cheap vs. Gold"],
+    }
+    with patch("tools.get_precious_metals_macro", return_value=mock_macro):
+        res = tools.get_macro_pulse_summary()
+        assert "Gold (GC=F)" in res
+        assert "85.48x" in res

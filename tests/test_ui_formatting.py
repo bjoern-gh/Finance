@@ -4,6 +4,7 @@ import pandas as pd
 
 from streamlit_app import (
     KNOWN_FLOAT_COLUMNS,
+    build_metal_comparison_chart,
     build_snowflake_radar,
     format_2_decimals,
     format_target_upside,
@@ -137,3 +138,163 @@ def test_build_snowflake_radar():
     assert len(fig.data[0].r) == 6
     assert fig.data[0].r[0] == 4
     assert fig.data[0].r[-1] == 4
+
+
+def test_get_column_config_mining_and_metal_columns():
+    df = pd.DataFrame(
+        {
+            "EV/EBITDA": [6.5, 10.2],
+            "FCF Yield (%)": [7.2, -1.5],
+            "P/FCF": [13.8, None],
+            "Metal Beta (90d)": [1.45, 0.85],
+            "Metal Corr (90d)": [0.78, 0.62],
+            "vs Metal 3M (%)": [-8.4, 6.2],
+            "Metal Benchmark": ["GC=F", "SI=F"],
+            "Metal Divergence": ["Lagging Metal (Setup)", "Leading Metal"],
+            "Share Dilution 1Y (%)": [1.5, 28.0],
+            "Insider Held (%)": [12.4, 3.1],
+            "Insider Net Shares (6M)": [50000, -10000],
+            "Burn Trend": ["Improving", "Accelerating Burn"],
+            "Insider Signal": ["Strong Buying", "Net Selling"],
+        }
+    )
+    cfg = get_column_config(df)
+    assert cfg["EV/EBITDA"]["type_config"]["format"] == "%.2f"
+    assert cfg["Metal Beta (90d)"]["type_config"]["format"] == "%.2f"
+    assert cfg["FCF Yield (%)"]["type_config"]["format"] == "%.1f%%"
+    assert cfg["vs Metal 3M (%)"]["type_config"]["format"] == "%.1f%%"
+    assert cfg["Share Dilution 1Y (%)"]["type_config"]["format"] == "%.1f%%"
+    assert cfg["Insider Held (%)"]["type_config"]["format"] == "%.1f%%"
+    assert cfg["Insider Net Shares (6M)"]["type_config"]["format"] == "%.0f"
+    assert cfg["Metal Benchmark"]["type_config"]["type"] == "text"
+    assert cfg["Metal Divergence"]["type_config"]["type"] == "text"
+    assert cfg["Burn Trend"]["type_config"]["type"] == "text"
+    assert cfg["Insider Signal"]["type_config"]["type"] == "text"
+
+
+def test_build_metal_comparison_chart(monkeypatch):
+    dates = pd.date_range("2026-01-01", periods=10, freq="B")
+    stock_df = pd.DataFrame({"Close": [10.0 + i * 0.5 for i in range(10)]}, index=dates)
+    metal_df = pd.DataFrame({"Close": [2500.0 + i * 10 for i in range(10)]}, index=dates)
+
+    def _fake_hist(sym, period="1y"):
+        return metal_df if sym == "GC=F" else stock_df
+
+    monkeypatch.setattr("streamlit_app.get_price_history_cached", _fake_hist)
+    fig = build_metal_comparison_chart("WPM", "Wheaton Precious Metals", "GC=F", "1y")
+    assert fig is not None
+    assert len(fig.data) == 3
+    assert fig.data[0].name == "WPM"
+    assert fig.data[1].name == "GC=F"
+    assert fig.data[2].name == "Relative Strength"
+
+
+def test_streamlit_app_renders_macro_pulse_and_analysis(monkeypatch):
+    from pathlib import Path
+
+    from streamlit.testing.v1 import AppTest
+
+    import streamlit_app
+
+    fake_macro = {
+        "benchmarks": [],
+        "by_symbol": {
+            "GC=F": {
+                "symbol": "GC=F",
+                "name": "Gold",
+                "status": "OK",
+                "price": 2650.0,
+                "price_eur": 2438.0,
+                "chg_1m_pct": 4.2,
+                "trend": "BULLISH",
+                "sparkline": [2550.0, 2600.0, 2650.0],
+            },
+            "SI=F": {
+                "symbol": "SI=F",
+                "name": "Silver",
+                "status": "OK",
+                "price": 31.0,
+                "price_eur": 28.52,
+                "chg_1m_pct": 2.5,
+                "trend": "BULLISH",
+                "sparkline": [30.0, 30.5, 31.0],
+            },
+            "PL=F": {
+                "symbol": "PL=F",
+                "name": "Platinum",
+                "status": "OK",
+                "price": 980.0,
+                "price_eur": 901.6,
+                "chg_1m_pct": 1.0,
+                "trend": "NEUTRAL",
+                "sparkline": [970.0, 975.0, 980.0],
+            },
+            "GDX": {
+                "symbol": "GDX",
+                "name": "Gold Miners (GDX)",
+                "status": "OK",
+                "price": 39.5,
+                "chg_1m_pct": -1.2,
+                "trend": "HOLD",
+                "sparkline": [40.5, 40.0, 39.5],
+            },
+            "GDXJ": {
+                "symbol": "GDXJ",
+                "name": "Junior Gold Miners (GDXJ)",
+                "status": "OK",
+                "price": 46.0,
+                "chg_1m_pct": -2.0,
+                "trend": "HOLD",
+                "sparkline": [47.0, 46.5, 46.0],
+            },
+            "SIL": {
+                "symbol": "SIL",
+                "name": "Silver Miners (SIL)",
+                "status": "OK",
+                "price": 34.0,
+                "chg_1m_pct": -3.1,
+                "trend": "HOLD",
+                "sparkline": [35.0, 34.5, 34.0],
+            },
+            "HG=F": {
+                "symbol": "HG=F",
+                "name": "Copper",
+                "status": "OK",
+                "price": 4.25,
+                "chg_1m_pct": 1.8,
+                "trend": "BULLISH",
+                "sparkline": [4.15, 4.2, 4.25],
+            },
+            "DX-Y.NYB": {
+                "symbol": "DX-Y.NYB",
+                "name": "US Dollar Index (DXY)",
+                "status": "OK",
+                "price": 103.5,
+                "chg_1m_pct": -0.8,
+                "trend": "BEARISH",
+                "sparkline": [104.2, 103.8, 103.5],
+            },
+        },
+        "ratios": {
+            "gold_silver_ratio": 85.48,
+            "gsr_signal": "Silver Cheap (>80)",
+            "gdx_gold_1m_spread": -5.4,
+            "sil_silver_1m_spread": -5.6,
+            "gdxj_gdx_1m_spread": -0.8,
+        },
+        "signals": ["Gold/Silver Ratio at 85.5 (>80): Silver historically cheap vs. Gold"],
+        "eur_rate": 0.92,
+    }
+    streamlit_app.get_precious_metals_macro_cached.clear()
+    monkeypatch.setattr(
+        "financial_analyzer.get_precious_metals_macro", lambda period="1y": fake_macro
+    )
+
+    app_path = Path(__file__).resolve().parent.parent / "streamlit_app.py"
+    at = AppTest.from_file(app_path, default_timeout=15)
+    at.session_state["authenticated"] = True
+    at.session_state["auth_user"] = "tester"
+    at.run()
+    assert not at.exception
+    assert any("Gold / Silver ratio" in m.label for m in at.metric)
+    assert any("Gold/Silver Ratio" in info.value for info in at.info)

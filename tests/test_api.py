@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from api import analyze_financial_data, read_root, search_tickers
+from api import analyze_financial_data, get_macro_pulse, read_root, search_tickers
 
 
 @pytest.mark.anyio
@@ -65,3 +65,14 @@ async def test_analyze_financial_data_default():
         res = await analyze_financial_data(tickers=None)
         assert len(res) == 1
         assert res[0]["Company"] == "Mocked"
+
+
+@pytest.mark.anyio
+async def test_get_macro_pulse():
+    mock_macro = {
+        "ratios": {"gold_silver_ratio": 84.2, "gsr_signal": "Silver Cheap (>80)"},
+        "signals": ["Gold/Silver Ratio at 84.2 (>80)"],
+    }
+    with patch("api.get_precious_metals_macro", return_value=mock_macro):
+        res = await get_macro_pulse(period="1y")
+        assert res["ratios"]["gold_silver_ratio"] == 84.2

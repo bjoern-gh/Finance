@@ -5,6 +5,7 @@ from fastapi import FastAPI, Query
 
 from financial_analyzer import (
     analyze_tickers,
+    get_precious_metals_macro,
     parse_and_convert_tickers,
     search_company,
 )
@@ -65,3 +66,16 @@ async def analyze_financial_data(
 
     df_results = analyze_tickers(ticker_tuples)
     return df_results.to_dict(orient="records")
+
+
+@app.get("/macro", response_model=dict)
+async def get_macro_pulse(
+    period: str = Query(
+        "1y", description="Historical window for macro benchmarks (e.g. '6mo', '1y', '2y')."
+    ),
+):
+    """
+    Return live precious metals spot/futures prices, Gold/Silver ratio,
+    mining ETFs (GDX, GDXJ, SIL), and miners-vs-metal spreads.
+    """
+    return get_precious_metals_macro(period=period)

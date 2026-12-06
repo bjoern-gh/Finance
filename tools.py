@@ -2,6 +2,7 @@ import portfolio_manager as pm
 from financial_analyzer import (
     analyze_tickers,
     get_financial_metrics,
+    get_precious_metals_macro,
     search_company,
 )
 
@@ -22,6 +23,36 @@ def get_portfolio_info(portfolio_name: str) -> str:
     for t in tickers:
         name = t.get("display_name") or t.get("original")
         lines.append(f"- {name} ({t.get('yahoo')})")
+    return "\n".join(lines)
+
+
+def get_macro_pulse_summary() -> str:
+    """
+    Fetches live precious metals spot prices, Gold/Silver ratio, and mining ETF spreads.
+    Use this to gauge whether the broader precious metals cycle favors buying miners.
+    """
+    macro = get_precious_metals_macro()
+    by_sym = macro.get("by_symbol", {})
+    ratios = macro.get("ratios", {})
+    signals = macro.get("signals", [])
+
+    lines = ["Precious Metals Macro Pulse:"]
+    for sym in ("GC=F", "SI=F", "PL=F", "GDX", "SIL", "DX-Y.NYB"):
+        b = by_sym.get(sym, {})
+        if b.get("status") == "OK":
+            lines.append(
+                f"- {b.get('name')} ({sym}): ${b.get('price')} | 1M: {b.get('chg_1m_pct')}% | Trend: {b.get('trend')}"
+            )
+    if "gold_silver_ratio" in ratios:
+        lines.append(
+            f"- Gold/Silver Ratio: {ratios['gold_silver_ratio']}x ({ratios.get('gsr_signal', '')})"
+        )
+    if "gdx_gold_1m_spread" in ratios:
+        lines.append(f"- GDX vs Gold (1M): {ratios['gdx_gold_1m_spread']}%")
+    if "sil_silver_1m_spread" in ratios:
+        lines.append(f"- SIL vs Silver (1M): {ratios['sil_silver_1m_spread']}%")
+    for sig in signals:
+        lines.append(f"* Signal: {sig}")
     return "\n".join(lines)
 
 
@@ -55,6 +86,23 @@ def get_analysis_for_ticker(ticker_tuple: tuple[str, str]) -> str:
     summary += f"- RSI: {result.get('RSI')}\n"
     summary += f"- SMA200: {result.get('SMA200')}\n"
     summary += f"- Business Model: {result.get('Business Model')}\n"
+    if result.get("Mining Lifecycle") not in (None, "N/A", "Non-Mining"):
+        summary += f"- Mining Lifecycle: {result.get('Mining Lifecycle')} ({result.get('Commodity')})\n"
+    if result.get("FCF Yield (%)") is not None and str(result.get("FCF Yield (%)")) != "<NA>":
+        summary += f"- FCF Yield: {result.get('FCF Yield (%)')}%\n"
+    if result.get("EV/EBITDA") is not None and str(result.get("EV/EBITDA")) != "<NA>":
+        summary += f"- EV/EBITDA: {result.get('EV/EBITDA')}x\n"
+    if result.get("Metal Divergence") not in (None, "N/A"):
+        summary += f"- vs Metal 3M: {result.get('vs Metal 3M (%)')}% ({result.get('Metal Divergence')})\n"
+    if (
+        result.get("Share Dilution 1Y (%)") is not None
+        and str(result.get("Share Dilution 1Y (%)")) != "<NA>"
+    ):
+        summary += f"- Share Dilution 1Y: {result.get('Share Dilution 1Y (%)')}%\n"
+    if result.get("Burn Trend") not in (None, "N/A"):
+        summary += f"- Burn Trend: {result.get('Burn Trend')}\n"
+    if result.get("Insider Signal") not in (None, "N/A"):
+        summary += f"- Insider Signal: {result.get('Insider Signal')}\n"
     return summary
 
 

@@ -1147,3 +1147,290 @@ def test_buy_score_high_dilution_flag():
     }
     _, _, _, risks = _calculate_buy_score(metrics)
     assert any("High Dilution Risk" in r for r in risks)
+
+
+def test_calculate_buy_score_stage_aware_junior_and_producer():
+    # Junior Explorer with strong cash backing, runway, low debt, and lagging metal setup
+    junior = {
+        "Mining Lifecycle": "Junior Explorer",
+        "Valuation": "Cheap",
+        "Trend": "BULLISH",
+        "RSI": 42.0,
+        "D/E Ratio": 0.05,
+        "Profit Margin (%)": -120.0,
+        "Revenue Growth (%)": -50.0,
+        "Target Upside (%)": 40.0,
+        "Recommendation": "Buy (3)",
+        "52W Low (%)": 8.0,
+        "Cash Runway (Mos)": 30.0,
+        "Dilution Risk": "Moderate (12–36 mos)",
+        "Net Cash Backing (%)": 32.0,
+        "Metal Divergence": "Lagging Metal (Setup)",
+    }
+    j_score, j_rating, j_strengths, j_risks = _calculate_buy_score(junior)
+    assert j_score >= 75
+    assert j_rating == "Top Opportunity"
+    assert not any("Value Trap" in r for r in j_risks)
+    assert any("Lagging rising spot metal" in s for s in j_strengths)
+
+    # Producer with attractive EV/EBITDA and FCF Yield
+    producer = {
+        "Mining Lifecycle": "Producer",
+        "Business Model": "Operating Miner",
+        "P/E (KGV)": 14.0,
+        "EV/EBITDA": 6.5,
+        "FCF Yield (%)": 8.5,
+        "Valuation": "Cheap",
+        "Trend": "STRONG BUY",
+        "RSI": 48.0,
+        "D/E Ratio": 0.3,
+        "Profit Margin (%)": 22.0,
+        "Revenue Growth (%)": 18.0,
+        "Target Upside (%)": 25.0,
+        "Recommendation": "Strong Buy (8)",
+    }
+    p_score, p_rating, p_strengths, _ = _calculate_buy_score(producer)
+    assert p_score >= 75
+    assert p_rating == "Top Opportunity"
+    assert any("EV/EBITDA" in s for s in p_strengths)
+    assert any("FCF yield" in s for s in p_strengths)
+
+
+def test_get_optional_metrics_mining_multiples():
+    from financial_analyzer import _get_optional_metrics
+
+    info = {
+        "sector": "Basic Materials",
+        "industry": "Gold",
+        "marketCap": 1_000_000_000,
+        "freeCashflow": 80_000_000,
+        "enterpriseToEbitda": 7.25,
+        "totalCash": 200_000_000,
+        "totalDebt": 50_000_000,
+        "totalRevenue": 500_000_000,
+        "operatingCashflow": 120_000_000,
+    }
+    res = _get_optional_metrics(info, original_ticker="NEM", yahoo_symbol="NEM")
+    assert res["EV/EBITDA"] == 7.25
+    assert res["FCF Yield (%)"] == 8.0
+    assert res["P/FCF"] == 12.5
+    assert res["Commodity"] == "Gold"
+    assert res["Mining Lifecycle"] == "Producer"
+
+
+def test_calculate_metal_relative_metrics():
+    import numpy as np
+
+    from financial_analyzer import calculate_metal_relative_metrics
+
+    dates = pd.date_range("2025-01-01", periods=100, freq="B")
+    # Metal trends steadily up (+20% over window with small oscillations)
+    noise = np.sin(np.arange(100) * 0.4) * 2.0
+    metal_close = np.linspace(2000.0, 2400.0, 100) + noise * 10.0
+    # Stock lags behind metal (-10% over 3M while sharing daily oscillations)
+    stock_close = np.linspace(10.0, 9.0, 100) + noise * 0.1
+
+    metal_df = pd.DataFrame({"Close": metal_close}, index=dates)
+    stock_df = pd.DataFrame({"Close": stock_close}, index=dates)
+
+    res = calculate_metal_relative_metrics(
+        stock_df, "Gold", dilution_risk="Low (> 36 mos)", benchmark_hist=metal_df
+    )
+    assert res["Metal Benchmark"] == "GC=F"
+    assert pd.notna(res["Metal Beta (90d)"])
+    assert pd.notna(res["Metal Corr (90d)"])
+    assert res["vs Metal 3M (%)"] < -5.0
+    assert res["Metal Divergence"] == "Lagging Metal (Setup)"
+
+    res_high_dil = calculate_metal_relative_metrics(
+        stock_df, "Gold", dilution_risk="High (< 12 mos)", benchmark_hist=metal_df
+    )
+    assert res_high_dil["Metal Divergence"] == "Lagging (Dilution Risk)"
+
+
+def test_get_precious_metals_macro():
+    import financial_analyzer as fa
+
+    dates = pd.date_range("2025-01-01", periods=220, freq="B")
+
+    def _make_hist(start: float, end: float, last_month_mult: float = 1.0) -> pd.DataFrame:
+        vals = pd.Series(
+            [start + (end - start) * i / 219 for i in range(220)], index=dates
+        )
+        if last_month_mult != 1.0:
+            vals.iloc[-1] = vals.iloc[-22] * last_month_mult
+        return pd.DataFrame({"Close": vals, "High": vals * 1.01, "Low": vals * 0.99})
+
+    mock_histories = {
+        "GC=F": _make_hist(2200.0, 2700.0, last_month_mult=1.08),
+        "SI=F": _make_hist(25.0, 30.0, last_month_mult=1.06),  # GSR ~ 90 (>80)
+        "PL=F": _make_hist(950.0, 1000.0),
+        "PA=F": _make_hist(900.0, 950.0),
+        "HG=F": _make_hist(4.0, 4.3),
+        "GDX": _make_hist(35.0, 40.0, last_month_mult=1.01),  # Lags Gold 1M
+        "GDXJ": _make_hist(42.0, 48.0, last_month_mult=1.00),
+        "SIL": _make_hist(30.0, 34.0, last_month_mult=0.98),  # Lags Silver 1M
+        "DX-Y.NYB": _make_hist(104.0, 102.0),
+    }
+
+    with (
+        patch.object(
+            fa, "_get_benchmark_history", side_effect=lambda sym, period="1y": mock_histories[sym]
+        ),
+        patch.object(fa, "_get_eur_rate", return_value=0.92),
+    ):
+        macro = fa.get_precious_metals_macro()
+
+    assert macro["ratios"]["gold_silver_ratio"] > 80.0
+    assert macro["ratios"]["gsr_signal"] == "Silver Cheap (>80)"
+    assert macro["ratios"]["gdx_gold_1m_spread"] <= -3.0
+    assert macro["ratios"]["sil_silver_1m_spread"] <= -3.0
+    assert any("Gold/Silver Ratio" in s for s in macro["signals"])
+    assert any("GDX" in s for s in macro["signals"])
+
+
+def test_dilution_burn_and_insider_helpers():
+    import financial_analyzer as fa
+
+    # 1. Share dilution: 100M -> 125M over 1 year = +25.0%
+    q_bs = pd.DataFrame(
+        {
+            pd.Timestamp("2026-09-30"): [125_000_000],
+            pd.Timestamp("2026-06-30"): [120_000_000],
+            pd.Timestamp("2025-09-30"): [100_000_000],
+        },
+        index=["Ordinary Shares Number"],
+    )
+    assert fa._compute_share_dilution_pct(q_bs) == 25.0
+
+    # 2. Burn trend: recent 2 quarters burn (-8M) vs prior 2 quarters (-4M) -> Accelerating Burn
+    q_cf_accel = pd.DataFrame(
+        {
+            pd.Timestamp("2026-09-30"): [-4_000_000],
+            pd.Timestamp("2026-06-30"): [-4_000_000],
+            pd.Timestamp("2026-03-31"): [-2_000_000],
+            pd.Timestamp("2025-12-31"): [-2_000_000],
+        },
+        index=["Free Cash Flow"],
+    )
+    assert fa._compute_burn_trend(q_cf_accel) == "Accelerating Burn"
+
+    q_cf_pos = pd.DataFrame(
+        {
+            pd.Timestamp("2026-09-30"): [5_000_000],
+            pd.Timestamp("2026-06-30"): [3_000_000],
+        },
+        index=["Free Cash Flow"],
+    )
+    assert fa._compute_burn_trend(q_cf_pos) == "Cash Flow +"
+
+    # 3. Insider signal
+    ins_df = pd.DataFrame(
+        {
+            "Insider Purchases Last 6m": ["Purchases", "Sales", "Net Shares Purchased (Sold)"],
+            "Shares": [150_000, 10_000, 140_000],
+            "Trans": [4, 1, 5],
+        }
+    )
+    sig, net_sh = fa._compute_insider_signal(ins_df)
+    assert sig == "Strong Buying"
+    assert net_sh == 140_000
+
+    # End-to-end wrapper
+    mock_ticker = MagicMock()
+    mock_ticker.quarterly_balance_sheet = q_bs
+    mock_ticker.quarterly_cashflow = q_cf_accel
+    mock_ticker.insider_purchases = ins_df
+    res = fa.calculate_dilution_and_insider_signals(
+        mock_ticker, info={"heldPercentInsiders": 0.145}, fetch_statements=True
+    )
+    assert res["Share Dilution 1Y (%)"] == 25.0
+    assert res["Burn Trend"] == "Accelerating Burn"
+    assert res["Insider Signal"] == "Strong Buying"
+    assert res["Insider Held (%)"] == 14.5
+
+
+def test_buy_score_dilution_and_insider_adjustments():
+    metrics = {
+        "Mining Lifecycle": "Junior Explorer",
+        "Valuation": "Cheap",
+        "Trend": "BULLISH",
+        "RSI": 45.0,
+        "D/E Ratio": 0.1,
+        "Cash Runway (Mos)": 28.0,
+        "Dilution Risk": "Low (> 36 mos)",
+        "Net Cash Backing (%)": 25.0,
+        "Target Upside (%)": 35.0,
+        "Recommendation": "Buy",
+        "Share Dilution 1Y (%)": 35.0,
+        "Burn Trend": "Accelerating Burn",
+        "Insider Signal": "Strong Buying",
+    }
+    _, _, strengths, risks = _calculate_buy_score(metrics)
+    assert any("Heavy Share Dilution" in r for r in risks)
+    assert any("Accelerating quarterly cash burn" in r for r in risks)
+    assert any("Strong insider open-market buying" in s for s in strengths)
+
+
+def test_calculate_capital_allocation_plan():
+    from financial_analyzer import calculate_capital_allocation_plan
+
+    analysis_df = pd.DataFrame(
+        [
+            {
+                "Company": "Wheaton Precious Metals",
+                "Yahoo Symbol": "WPM",
+                "Mining Lifecycle": "Royalty & Streaming",
+                "Commodity": "Gold",
+                "Buy Score": 82,
+                "Dilution Risk": "Low (Cash Flow +)",
+                "Metal Divergence": "Lagging Metal (Setup)",
+                "Currency": "USD",
+                "Price": 60.0,
+                "Price (EUR)": 55.0,
+                "Status": "OK",
+            },
+            {
+                "Company": "Dilutive Junior",
+                "Yahoo Symbol": "DIL.V",
+                "Mining Lifecycle": "Junior Explorer",
+                "Commodity": "Silver",
+                "Buy Score": 45,
+                "Dilution Risk": "High (< 12 mos)",
+                "Metal Divergence": "Lagging (Dilution Risk)",
+                "Currency": "EUR",
+                "Price": 1.0,
+                "Price (EUR)": pd.NA,
+                "Status": "OK",
+            },
+        ]
+    )
+    tickers = [
+        {
+            "original": "WPM",
+            "yahoo": "WPM",
+            "display_name": "Wheaton",
+            "shares": 10.0,
+            "avg_cost": 50.0,
+            "target_weight": 80.0,
+        },
+        {
+            "original": "DIL.V",
+            "yahoo": "DIL.V",
+            "display_name": "Dilutive Junior",
+            "shares": 100.0,
+            "avg_cost": 1.2,
+            "target_weight": 20.0,
+        },
+    ]
+
+    plan_df, summary = calculate_capital_allocation_plan(
+        analysis_df, tickers, deploy_amount_eur=1000.0
+    )
+    assert summary["total_value_eur"] == 650.0
+    assert summary["has_holdings"] is True
+    wpm_row = plan_df[plan_df["Yahoo Symbol"] == "WPM"].iloc[0]
+    dil_row = plan_df[plan_df["Yahoo Symbol"] == "DIL.V"].iloc[0]
+    assert wpm_row["Deploy (EUR)"] == 1000.0
+    assert dil_row["Deploy (EUR)"] == 0.0
+    assert wpm_row["Est. Shares"] > 18.0

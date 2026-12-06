@@ -6,6 +6,7 @@ from typing import Any
 # These are likely protobuf/dataclasses that map to the API schema.
 from tools import (
     get_analysis_for_ticker,
+    get_macro_pulse_summary,
     get_market_search,
     get_portfolio_info,
     list_portfolios,
@@ -151,6 +152,15 @@ class FinancialAgent:
                     },
                 },
                 "function_call": run_bulk_analysis,
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_macro_pulse_summary",
+                    "description": "Returns live precious metals spot prices, Gold/Silver ratio, and miners vs. metal spreads.",
+                    "parameters": {"type": "object", "properties": {}, "required": []},
+                },
+                "function_call": get_macro_pulse_summary,
             },
         ]
 

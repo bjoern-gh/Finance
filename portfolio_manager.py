@@ -147,3 +147,52 @@ def remove_ticker(name: str, yahoo_symbol: str) -> None:
         t for t in portfolio.get("tickers", []) if t.get("yahoo") != yahoo_symbol
     ]
     save_portfolio(name, portfolio["tickers"])
+
+
+def update_ticker_holdings(
+    name: str,
+    yahoo_symbol: str,
+    shares: float = 0.0,
+    avg_cost: float = 0.0,
+    target_weight: float = 0.0,
+) -> bool:
+    """
+    Update optional position sizing fields (shares, avg_cost, target_weight)
+    for an existing ticker in a portfolio. Returns True if ticker was found.
+    """
+    portfolio = load_portfolio(name)
+    tickers = portfolio.get("tickers", [])
+    updated = False
+    for t in tickers:
+        if t.get("yahoo") == yahoo_symbol:
+            t["shares"] = max(0.0, round(float(shares or 0.0), 6))
+            t["avg_cost"] = max(0.0, round(float(avg_cost or 0.0), 4))
+            t["target_weight"] = max(0.0, min(100.0, round(float(target_weight or 0.0), 2)))
+            updated = True
+            break
+    if updated:
+        save_portfolio(name, tickers)
+    return updated
+
+
+def bulk_update_holdings(name: str, updates: list[dict[str, Any]]) -> bool:
+    """
+    Batch-update holdings fields (shares, avg_cost, target_weight) keyed by yahoo symbol.
+    Returns True if portfolio had matching tickers updated.
+    """
+    portfolio = load_portfolio(name)
+    tickers = portfolio.get("tickers", [])
+    by_yahoo = {u.get("yahoo"): u for u in updates if u.get("yahoo")}
+    changed = False
+    for t in tickers:
+        u = by_yahoo.get(t.get("yahoo"))
+        if u is not None:
+            t["shares"] = max(0.0, round(float(u.get("shares") or 0.0), 6))
+            t["avg_cost"] = max(0.0, round(float(u.get("avg_cost") or 0.0), 4))
+            t["target_weight"] = max(
+                0.0, min(100.0, round(float(u.get("target_weight") or 0.0), 2))
+            )
+            changed = True
+    if changed:
+        save_portfolio(name, tickers)
+    return changed
