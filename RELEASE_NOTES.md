@@ -1,3 +1,48 @@
+# Release Notes — Version 1.9.0
+
+**Release Date:** December 6, 2026  
+**Build:** v1.9.0  
+**Test Suite:** 172 passing tests (`0.78s`)  
+**Code Quality:** 0 Ruff violations  
+**Compatibility:** Python 3.11–3.13, Streamlit 1.31+ (tested with 1.67+), FastAPI 0.108+  
+
+---
+
+## Executive Summary
+
+Version 1.9.0 upgrades the platform from isolated single-stock analysis to **metal-relative precious metals cycle analysis, dilution/insider conviction tracking, and stage-aware capital allocation**. It introduces a live Precious Metals Macro Pulse (spot metals, Gold/Silver ratio, and miners-vs-spot spreads), a 90-day Metal Beta & Divergence engine to surface catch-up setups, YoY share dilution & 6M insider buying signals, mining cash-flow multiples (`EV/EBITDA`, `FCF Yield %`, `P/FCF`), a Lassonde-Curve-aware Buy Score, optional holdings & EUR capital deployment planning, and an interactive Stock vs. Metal relative strength chart.
+
+---
+
+## Key Highlights & Improvements
+
+### 1. Precious Metals Macro Pulse & Cross-Metal Ratios
+- **Live Macro Banner (`render_macro_pulse`)**: Toggleable `@st.fragment` header on the Analysis tab displaying spot futures (`GC=F` Gold, `SI=F` Silver, `PL=F` Platinum, `HG=F` Copper), mining ETFs (`GDX`, `GDXJ`, `SIL`), and the US Dollar Index (`DX-Y.NYB`) with USD/EUR prices, 1M deltas, and 30-day trend sparklines.
+- **Cycle Timing Signals**: Automatically computes the **Gold/Silver Ratio** (flagging `Silver Cheap (>80)` windows), **Gold/Platinum Ratio**, and **Miners vs. Spot 1M Spreads** (`GDX vs Gold`, `SIL vs Silver`, `GDXJ vs GDX`) to highlight when mining equities lag rising spot metals.
+- **API & Agent Integration**: Added `GET /macro` in `api.py` and `get_macro_pulse_summary` in `tools.py` / `agent.py`.
+
+### 2. Metal-Relative Divergence & Beta Engine
+- **Underlying Benchmark Alignment**: `calculate_metal_relative_metrics` maps each resource stock's primary `Commodity` (`Gold`, `Silver`, `PGM`, `Copper`) to its futures benchmark (`GC=F`, `SI=F`, `PL=F`, `HG=F`) and computes **90-day Metal Beta**, **90-day Correlation**, and **vs Metal 3M (%)**.
+- **Catch-Up Setup Detection**: Flags stocks underperforming a rising spot metal by ≥ 5% over 3 months as `Lagging Metal (Setup)` when cash runway is healthy, or `Lagging (Dilution Risk)` when runway is < 12 months.
+
+### 3. Share Dilution History, Burn Trend & Insider Buying Signals
+- **YoY Share Dilution (`Share Dilution 1Y (%)`)**: Computed from `quarterly_balance_sheet` / `balance_sheet` share counts, rewarding disciplined issuers (`<= 2%`) and flagging heavy diluters (`> 20%`).
+- **Quarterly Burn Trend (`Burn Trend`)**: Compares recent 2 quarters vs. prior 2 quarters of cash flow (`Cash Flow +`, `Improving`, `Steady Burn`, `Accelerating Burn`).
+- **Insider Conviction (`Insider Signal`)**: Surfaces 6-month open-market `Strong Buying` / `Net Buying` / `Net Selling` signals and insider ownership % (`Insider Held (%)`).
+
+### 4. Stage-Aware Buy Score & Mining Cash-Flow Multiples
+- **EV/EBITDA, FCF Yield & P/FCF**: Added mining-appropriate valuation multiples in `_get_optional_metrics`, Opportunity Dossiers, analysis tables, and `tools.py`.
+- **Lassonde-Calibrated `_calculate_buy_score`**:
+  - *Junior Explorers & Developers*: Evaluated on Net Cash Backing %, Cash Runway (months), low leverage, insider buying, and metal-lagging setups without unfair penalties for absent P/E or negative operating margins.
+  - *Producers & Royalty/Streaming*: Incorporates `EV/EBITDA`, `FCF Yield (%)`, and business-model-adjusted margin tiers.
+
+### 5. Holdings Mode, Capital Deploy Planner & Screening Views
+- **Holdings & Target Weights (`portfolio_manager.py`)**: Backward-compatible optional `shares`, `avg_cost`, and `target_weight` tracking with an inline `st.data_editor` in Build Portfolio.
+- **Capital Allocation & Deploy Planner (`calculate_capital_allocation_plan`)**: Computes EUR position values, unrealized P&L, weight drift, and suggested EUR / share allocations across underweight, low-dilution opportunities.
+- **Curated Mining Baskets & Strategy Pills**: Added `Precious metal producers` and `Silver & junior explorers` baskets, **`Metal laggards (Catch-up)`**, **`Insider net buying`**, and **`Low-dilution juniors`** pills, a Lassonde/Commodity exposure breakdown, and the **Compare vs. metal** relative strength chart (`build_metal_comparison_chart`).
+
+---
+
 # Release Notes — Version 1.8.0
 
 **Release Date:** November 12, 2026  

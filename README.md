@@ -1,4 +1,4 @@
-# Financial Analysis App (v1.8.0)
+# Financial Analysis App (v1.9.0)
 
 A stock analysis application that fetches live data from Yahoo Finance, calculates key metrics, and lets you manage multiple watchlists/portfolios. Built with Streamlit (UI), FastAPI (REST API), and yfinance.
 
@@ -6,10 +6,17 @@ A stock analysis application that fetches live data from Yahoo Finance, calculat
 
 ## Features
 
-- **Portfolio management** — create multiple named watchlists, add/remove stocks, data persists across restarts
+- **Portfolio management** — create multiple named watchlists, add/remove stocks, optionally track shares, average cost, and target weights (%), data persists across restarts
+- **Curated market baskets** — one-click screening universes including Royalty & Streaming, Precious Metal Producers, Silver & Junior Explorers, Dividend Aristocrats, Global Quality Leaders, and European Stalwarts
 - **Company search** — type a company name or ticker in the search box to find and add stocks; no need to know the exact symbol
 - **File import** — upload a `.txt` or `.csv` with company names, plain tickers, or prefixed tickers; the app resolves them automatically
-- **Metrics per stock** — Price, Currency, Price (EUR), SMA200, SMA50, RSI, P/E, Trend signal, Valuation, ATH/ATL, 52W High/Low %, Debt/Equity, Revenue Growth, Profit Margin, Beta, Sector, Business Model, Dividend Yield, Market Cap, Mining Lifecycle, Commodity, Cash Runway, Dilution Risk, Net Cash Backing %
+- **Metrics per stock** — Price, Currency, Price (EUR), SMA200, SMA50, RSI, P/E, EV/EBITDA, FCF Yield %, P/FCF, Trend signal, Valuation, ATH/ATL, 52W High/Low %, Debt/Equity, Revenue Growth, Profit Margin, Beta, Sector, Business Model, Dividend Yield, Market Cap, Mining Lifecycle, Commodity, Cash Runway, Dilution Risk, Net Cash Backing %, Metal Benchmark, Metal Beta (90d), Metal Corr (90d), vs Metal 3M %, Metal Divergence, Share Dilution 1Y %, Burn Trend, Insider Signal, and Insider Held %
+- **Precious Metals Macro Pulse** — Live spot/futures banner (`GC=F` Gold, `SI=F` Silver, `PL=F` Platinum, `PA=F` Palladium, `HG=F` Copper), mining ETFs (`GDX`, `GDXJ`, `SIL`), DXY, 30-day sparklines, Gold/Silver ratio, and miners-vs-metal 1M spread signals
+- **Metal-Relative Divergence & Beta Engine** — Computes 90-day rolling Beta/Correlation and 3-month return spread against each resource stock's primary metal (`GC=F`, `SI=F`, `PL=F`, `HG=F`), flagging `Lagging Metal (Setup)` catch-up opportunities and separating dilution-risk laggards
+- **Share Dilution, Burn Trend & Insider Conviction** — Tracks YoY share count dilution % from balance sheets, quarterly cash-burn momentum (`Cash Flow +`, `Improving`, `Steady Burn`, `Accelerating Burn`), and 6-month open-market insider buying signals
+- **Stage-Aware Buying Score** — Calibrates the 0–100 composite Buy Score along the Lassonde Curve (`Junior Explorer` / `Developer` weight net cash backing, cash runway, and insider buying instead of P/E or margins; `Producer` / `Royalty & Streaming` incorporate `EV/EBITDA` and `FCF Yield %`)
+- **Capital Allocation & Deploy Planner (EUR)** — Computes EUR position values, unrealized P&L, weight drift vs. targets, and recommends how to deploy new EUR capital across underweight, low-dilution opportunities
+- **Resource Portfolio Exposure & Strategy Pills** — Filter buying opportunities by `Metal laggards (Catch-up)`, `Insider net buying`, and `Low-dilution juniors`, and inspect Lassonde stage and commodity mix charts
 - **Simply Wall St 5-Pillar Snowflake Radar Chart** — Interactive polar visualization (Value, Future Growth, Past Performance, Financial Health, Dividend Sustainability; 0–30 score) embedded into opportunity dossiers and the charts tab
 - **Mining Lifecycle Classification (Lassonde Curve)** — Auto-classifies resource companies into **Junior Explorer**, **Developer**, **Producer**, or **Royalty & Streaming**, tailoring fundamental models for pre-revenue vs producing miners
 - **Commodity & Mineral Exposure Tagging** — Identifies primary exposure to **Precious Metals** (Gold, Silver, PGMs), **Critical & Energy Transition Metals** (Copper, Uranium, Lithium, Nickel, Cobalt, Rare Earths, Graphite), and Base/Industrial Metals
@@ -266,7 +273,7 @@ Switch to the **Analysis** tab and click **▶ Run Analysis**. Results are cache
 
 ### 4. Charts
 
-Switch to the **Charts** tab, pick a stock from the dropdown and a time period. The chart shows a candlestick with SMA200 and SMA50 overlaid, plus an RSI subplot. If you have run the analysis, key metrics are shown above the chart.
+Switch to the **Charts** tab, pick a stock from the dropdown and a time period. The chart shows a candlestick with SMA200 and SMA50 overlaid, plus an RSI subplot. Toggle **Compare vs. metal** to overlay indexed (`Base = 100`) performance and relative strength (`Stock / Metal`) against the stock's primary commodity benchmark (`GC=F`, `SI=F`, `PL=F`, or `HG=F`). If you have run the analysis, key metrics are shown above the chart.
 
 ### 5. API access
 
@@ -276,7 +283,13 @@ The `/analyze` endpoint accepts a comma-separated list of tickers:
 GET http://localhost:8000/analyze?tickers=NASDAQ:AAPL,ETR:SAP,LSE:SHEL
 ```
 
-If no `tickers` parameter is provided it uses the default list from `config.ini`. Full parameter documentation is available at `/docs`.
+The `/macro` endpoint returns live precious metals spot/futures benchmarks, Gold/Silver & Gold/Platinum ratios, and miners-vs-metal 1M spreads:
+
+```
+GET http://localhost:8000/macro?period=1y
+```
+
+If no `tickers` parameter is provided to `/analyze` it uses the default list from `config.ini`. Full parameter documentation is available at `/docs`.
 
 ---
 
@@ -331,6 +344,7 @@ Finance/
 ├── requirements.txt       # Python dependencies
 ├── dev-requirements.txt   # Dev/test dependencies
 ├── Changelog.md           # Project version history and release notes
+├── RELEASE_NOTES.md       # Detailed release notes per version
 ├── Dockerfile             # Single image for both services
 ├── docker-compose.yml     # Orchestrates Streamlit + API + volume
 ├── .dockerignore

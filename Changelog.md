@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-06
+
+### Added
+- **Precious Metals Macro Pulse (`get_precious_metals_macro`)**:
+  - Fetches live benchmarks in parallel (`GC=F` Gold, `SI=F` Silver, `PL=F` Platinum, `PA=F` Palladium, `HG=F` Copper, `GDX`, `GDXJ`, `SIL`, `DX-Y.NYB` DXY) with thread-safe 5-minute TTL caching (`_get_benchmark_history`).
+  - Calculates USD and EUR spot prices, 1M/3M performance, SMA50/SMA200 trend status, 30-day sparklines, Gold/Silver ratio, Gold/Platinum ratio, and miners-vs-metal 1M spreads (`GDX vs Gold`, `SIL vs Silver`, `GDXJ vs GDX`).
+  - Integrated `render_macro_pulse` as a toggleable `@st.fragment` banner at the top of the Analysis tab with actionable macro callouts.
+  - Exposed via `GET /macro` in `api.py` and `get_macro_pulse_summary` in `tools.py` / `agent.py`.
+- **Metal-Relative Divergence & Beta Engine (`calculate_metal_relative_metrics`)**:
+  - Computes 90-day rolling Beta (`Metal Beta (90d)`), Pearson Correlation (`Metal Corr (90d)`), 3-month return spread (`vs Metal 3M (%)`), and divergence status (`Lagging Metal (Setup)`, `Lagging (Dilution Risk)`, `Leading Metal`, `In-Line`) against `GC=F`, `SI=F`, `PL=F`, or `HG=F`.
+- **Share Dilution History, Burn Trend & Insider Conviction (`calculate_dilution_and_insider_signals`)**:
+  - Extracts YoY share count dilution % (`Share Dilution 1Y (%)`) from `quarterly_balance_sheet` / `balance_sheet`.
+  - Evaluates quarterly cash burn momentum (`Burn Trend`: `Cash Flow +`, `Improving`, `Steady Burn`, `Accelerating Burn`) from `quarterly_cashflow`.
+  - Summarizes 6-month open-market insider conviction (`Insider Signal`, `Insider Net Shares (6M)`, `Insider Held (%)`).
+- **Mining Cash-Flow & Valuation Multiples**:
+  - Added `EV/EBITDA`, `FCF Yield (%)`, and `P/FCF` to `_get_optional_metrics`, analysis tables, Opportunity Dossiers, and `tools.py` (`get_analysis_for_ticker`).
+- **Holdings Mode & Capital Allocation Planner (`calculate_capital_allocation_plan`)**:
+  - Added optional `shares`, `avg_cost`, and `target_weight` persistence in `portfolio_manager.py` (`update_ticker_holdings`, `bulk_update_holdings`) and an editable `st.data_editor` in the Build Portfolio tab.
+  - Added a **Capital allocation & deploy planner (EUR)** expander in Analysis computing EUR position values, unrealized P&L, weight drift, and suggested EUR / share allocations across low-dilution opportunities.
+- **Precious-Metals Strategy Filters, Baskets, Exposure Mix & Comparison Chart**:
+  - Added `Precious metal producers` and `Silver & junior explorers` curated baskets in Build Portfolio.
+  - Added `Metal laggards (Catch-up)`, `Insider net buying`, and `Low-dilution juniors` strategy pills in Buying Opportunities.
+  - Added a Resource Portfolio Exposure expander (`st.bar_chart`) visualizing Lassonde Curve stage and commodity mix.
+  - Added a **Compare vs. metal** toggle and `build_metal_comparison_chart` in the Charts tab displaying indexed (`Base = 100`) performance and relative strength (`Stock / Metal`).
+
+### Changed
+- **Stage-Aware Composite Buy Score (`_calculate_buy_score`)**:
+  - Recalibrated scoring along the Lassonde Curve so `Junior Explorer` and `Developer` companies are scored on `Net Cash Backing (%)`, `Cash Runway (Mos)`, low leverage, `Insider Signal`, and `Lagging Metal (Setup)` instead of being penalized for missing P/E or negative operating margins, while penalizing heavy YoY share dilution (`> 20%`), accelerating burn, and `< 12 mos` cash runway.
+  - Enhanced `Producer` and `Royalty & Streaming` scoring with `EV/EBITDA`, `FCF Yield (%)`, and business-model-adjusted margin thresholds.
+
+---
+
 ## [1.8.0] - 2026-11-12
 
 ### Added
