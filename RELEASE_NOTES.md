@@ -1,3 +1,40 @@
+# Release Notes — Version 1.10.0
+
+**Release Date:** December 14, 2026  
+**Build:** v1.10.0  
+**Test Suite:** 179 passing tests (`0.83s`)  
+**Code Quality:** 0 Ruff violations  
+**Compatibility:** Python 3.11–3.13, Streamlit 1.31+ (tested with 1.67+), FastAPI 0.108+  
+
+---
+
+## Executive Summary
+
+Version 1.10.0 activates **cross-listing fundamental enrichment with FX-normalized analyst targets**, adds **volatility and moving-average entry timing metrics**, introduces interactive **Opportunity Map** and **multi-peer comparison** charts, launches a zero-cost **AI Portfolio Analyst** tab (offline Local Copilot by default, with optional free-tier Google Gemini or local LLM support), and delivers **automated CLI/webhook and REST API opportunity screening**.
+
+---
+
+## Key Highlights & Improvements
+
+### 1. Cross-Listing Fundamental Enrichment & FX Target Normalization
+- **Primary Listing Enrichment (`_enrich_stock_info`)**: Regional tickers (`.F`, `.DU`, `.MU`, `.SG`) now automatically inherit missing `info` fields, balance-sheet share counts, cash-flow statements, and insider buying data from their primary North American listings via `_get_cached_primary_ticker` (5-minute TTL cache).
+- **FX-Safe Analyst Targets**: `_get_analyst_metrics` converts cross-listed analyst targets from `_primaryCurrency` to the stock's trading currency before computing `Target Upside (%)`.
+
+### 2. Entry Timing Indicators & Visual Charts
+- **Entry Timing (`_calculate_entry_timing_metrics`)**: Computes `ATR (%)` (14-day), `vs SMA50 (%)`, and `vs SMA200 (%)` directly on cached price history with pullback zone highlighting.
+- **Opportunity Map (`build_opportunity_scatter`)**: Interactive scatter plot of `Buy Score` vs. `vs Metal 3M (%)` colored by Lassonde Curve stage.
+- **Multi-Peer Comparison (`build_peer_comparison_chart`)**: Compare multiple portfolio peers on an indexed `Base = 100` chart alongside `GC=F`, `SI=F`, `PL=F`, or `HG=F`.
+
+### 3. AI Portfolio Analyst Tab (Free / Gemini-First)
+- **Zero-Cost Default (`LocalPortfolioCopilot`)**: Answers macro, catch-up setup, cash runway/dilution, insider buying, and EUR deployment queries immediately with no paid API keys.
+- **Gemini & Local LLM Multi-Turn Loop**: Supports `GEMINI_API_KEY` (via Gemini's OpenAI-compatible endpoint) or `LLM_BASE_URL` with a multi-turn tool-execution loop (`screen_buying_opportunities`, `get_macro_pulse_summary`, etc.).
+
+### 4. Automated CLI Alerts & `/opportunities` API
+- **CLI Screening & Notifications (`main.py`)**: Supports `--portfolio`, `--min-score`, `--top`, `--exclude-high-dilution`, and `--notify` (Discord/Slack webhook or Telegram Bot).
+- **REST Screening (`GET /opportunities`)**: Programmatic endpoint in `api.py` filtering by portfolio, minimum Buy Score, commodity, lifecycle, and dilution safety.
+
+---
+
 # Release Notes — Version 1.9.0
 
 **Release Date:** December 6, 2026  

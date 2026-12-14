@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-14
+
+### Added
+- **Cross-Listing Fundamental Enrichment & FX Target Conversion (`_enrich_stock_info`, `_get_cached_primary_ticker`)**:
+  - Activated primary-listing enrichment in `get_financial_metrics` with a thread-safe 5-minute TTL cache so `.F`, `.DU`, `.MU`, and `.SG` listings inherit missing fundamentals, cash runway, dilution history, and insider buying signals from their North American primary listings (`PRIMARY_SYMBOL_MAP`).
+  - Added FX conversion in `_get_analyst_metrics` when primary-listing analyst target prices (`_primaryCurrency`) differ from the stock's trading currency.
+  - Expanded `ROYALTY_STREAMING_REGISTRY` with cross-listed symbols (`RG3.MU`, `3Y0.F`, `X9C.F`, `53G.F`, `EMPR.V`, `EMPR`).
+- **Entry Timing Metrics (`_calculate_entry_timing_metrics`)**:
+  - Added `ATR (%)` (14-day volatility), `vs SMA50 (%)`, and `vs SMA200 (%)` computed directly from daily OHLCV history with pullback zone color highlighting.
+- **Opportunity Map & Multi-Peer Comparison Charts**:
+  - Added `build_opportunity_scatter` (`Buy Score` vs. `vs Metal 3M (%)` colored by Lassonde stage) in the Analysis tab.
+  - Added `build_peer_comparison_chart` in the Charts tab for comparing up to 5 tickers (`Base = 100`) with an optional commodity benchmark overlay.
+- **AI Portfolio Analyst Tab & Free-First Agent Architecture**:
+  - Added `LocalPortfolioCopilot` (zero-cost, offline default) and upgraded `OpenAIClient` + `FinancialAgent.run` in `agent.py` to support multi-turn tool calls via **Google Gemini** (`GEMINI_API_KEY`) or local OpenAI-compatible endpoints (`LLM_BASE_URL`).
+  - Added `screen_buying_opportunities` and `format_opportunities_summary` in `tools.py`.
+  - Added a 4th Streamlit tab (`:material/smart_toy: AI analyst`) using `st.chat_message`, `st.chat_input`, `st.status(..., type="compact")`, and quick suggestion pills.
+- **CLI Opportunity Screening, Alerts & API Endpoint**:
+  - Added `--portfolio`, `--min-score`, `--top`, `--exclude-high-dilution`, and `--notify` (`ALERT_WEBHOOK_URL` / `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`) to `main.py`.
+  - Added `GET /opportunities` endpoint to `api.py`.
+
+---
+
 ## [1.9.0] - 2026-12-06
 
 ### Added

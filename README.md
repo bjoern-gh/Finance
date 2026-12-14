@@ -1,4 +1,4 @@
-# Financial Analysis App (v1.9.0)
+# Financial Analysis App (v1.10.0)
 
 A stock analysis application that fetches live data from Yahoo Finance, calculates key metrics, and lets you manage multiple watchlists/portfolios. Built with Streamlit (UI), FastAPI (REST API), and yfinance.
 
@@ -10,7 +10,11 @@ A stock analysis application that fetches live data from Yahoo Finance, calculat
 - **Curated market baskets** — one-click screening universes including Royalty & Streaming, Precious Metal Producers, Silver & Junior Explorers, Dividend Aristocrats, Global Quality Leaders, and European Stalwarts
 - **Company search** — type a company name or ticker in the search box to find and add stocks; no need to know the exact symbol
 - **File import** — upload a `.txt` or `.csv` with company names, plain tickers, or prefixed tickers; the app resolves them automatically
-- **Metrics per stock** — Price, Currency, Price (EUR), SMA200, SMA50, RSI, P/E, EV/EBITDA, FCF Yield %, P/FCF, Trend signal, Valuation, ATH/ATL, 52W High/Low %, Debt/Equity, Revenue Growth, Profit Margin, Beta, Sector, Business Model, Dividend Yield, Market Cap, Mining Lifecycle, Commodity, Cash Runway, Dilution Risk, Net Cash Backing %, Metal Benchmark, Metal Beta (90d), Metal Corr (90d), vs Metal 3M %, Metal Divergence, Share Dilution 1Y %, Burn Trend, Insider Signal, and Insider Held %
+- **Metrics per stock** — Price, Currency, Price (EUR), SMA200, SMA50, ATR %, vs SMA50 %, vs SMA200 %, RSI, P/E, EV/EBITDA, FCF Yield %, P/FCF, Trend signal, Valuation, ATH/ATL, 52W High/Low %, Debt/Equity, Revenue Growth, Profit Margin, Beta, Sector, Business Model, Dividend Yield, Market Cap, Mining Lifecycle, Commodity, Cash Runway, Dilution Risk, Net Cash Backing %, Metal Benchmark, Metal Beta (90d), Metal Corr (90d), vs Metal 3M %, Metal Divergence, Share Dilution 1Y %, Burn Trend, Insider Signal, and Insider Held %
+- **Cross-Listing Fundamental Enrichment & FX Normalization** — Automatically enriches European/German cross-listings (`.F`, `.DU`, `.MU`, `.SG`) from their North American primary listings (`PRIMARY_SYMBOL_MAP`) with 5-minute TTL caching and converts analyst target prices into the trading currency
+- **Opportunity Map & Peer Comparison Charts** — Interactive `Buy Score vs. 3M Metal Spread` scatter plot in Analysis and multi-stock `Base = 100` peer comparison with optional metal benchmark overlay in Charts
+- **AI Portfolio Analyst Tab (Free / Gemini)** — Built-in chat tab (`AI analyst`) powered by a zero-cost Local Portfolio Copilot by default, with optional free-tier **Google Gemini** (`GEMINI_API_KEY`) or local LLM (`LLM_BASE_URL`) multi-turn tool execution
+- **Automated CLI & API Opportunity Screening** — `main.py` CLI flags (`--portfolio`, `--min-score`, `--top`, `--exclude-high-dilution`, `--notify` via Discord/Slack/Telegram) and `GET /opportunities` endpoint in FastAPI
 - **Precious Metals Macro Pulse** — Live spot/futures banner (`GC=F` Gold, `SI=F` Silver, `PL=F` Platinum, `PA=F` Palladium, `HG=F` Copper), mining ETFs (`GDX`, `GDXJ`, `SIL`), DXY, 30-day sparklines, Gold/Silver ratio, and miners-vs-metal 1M spread signals
 - **Metal-Relative Divergence & Beta Engine** — Computes 90-day rolling Beta/Correlation and 3-month return spread against each resource stock's primary metal (`GC=F`, `SI=F`, `PL=F`, `HG=F`), flagging `Lagging Metal (Setup)` catch-up opportunities and separating dilution-risk laggards
 - **Share Dilution, Burn Trend & Insider Conviction** — Tracks YoY share count dilution % from balance sheets, quarterly cash-burn momentum (`Cash Flow +`, `Improving`, `Steady Burn`, `Accelerating Burn`), and 6-month open-market insider buying signals
@@ -209,9 +213,11 @@ Opens at http://localhost:8000. Interactive docs at http://localhost:8000/docs.
 
 ```bash
 python main.py
+# Or screen a specific portfolio with webhook alerts:
+python main.py --portfolio "Björn Klimpel" --min-score 65 --top 10 --exclude-high-dilution --notify
 ```
 
-Reads tickers from `config.ini` → `raw_data`, prints results to the terminal.
+Reads tickers from `config.ini` → `raw_data` (or `--portfolio`), prints results to the terminal, and optionally sends alerts to `ALERT_WEBHOOK_URL` or `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID`.
 
 ---
 
@@ -287,6 +293,12 @@ The `/macro` endpoint returns live precious metals spot/futures benchmarks, Gold
 
 ```
 GET http://localhost:8000/macro?period=1y
+```
+
+The `/opportunities` endpoint screens a portfolio or ticker list for ranked buying opportunities:
+
+```
+GET http://localhost:8000/opportunities?portfolio=Bj%C3%B6rn%20Klimpel&min_score=65&commodity=Silver
 ```
 
 If no `tickers` parameter is provided to `/analyze` it uses the default list from `config.ini`. Full parameter documentation is available at `/docs`.
