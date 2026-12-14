@@ -170,3 +170,70 @@ def run_bulk_analysis(portfolio_name: str) -> str:
             f"Buy Score={row.get('Buy Score')}/100, Trend={row.get('Trend')}, Valuation={row.get('Valuation')}"
         )
     return "\n".join(lines)
+
+
+def format_opportunities_summary(
+    df,
+    portfolio_name: str = "",
+    commodity: str = "",
+    min_score: int = 60,
+    exclude_high_dilution: bool = True,
+    limit: int = 10,
+) -> str:
+    """Format ranked buying opportunities from an already-analyzed DataFrame."""
+    import pandas as pd
+
+    if df is None or df.empty:
+        return "No analyzed data available."
+
+    sub = df[df["Status"] == "OK"].copy() if "Status" in df.columns else df.copy()
+    if commodity and "Commodity" in sub.columns:
+        sub = sub[sub["Commodity"].astype(str).str.contains(commodity, case=False, na=False)]
+    if exclude_high_dilution and "Dilution Risk" in sub.columns:
+        sub = sub[~sub["Dilution Risk"].astype(str).str.startswith("High")]
+    if "Buy Score" in sub.columns:
+        sub["_score"] = pd.to_numeric(sub["Buy Score"], errors="coerce").fillna(0)
+        sub = sub[sub["_score"] >= min_score].sort_values(by="_score", ascending=False)
+
+    if sub.empty:
+        return f"No stocks matched min_score={min_score} (commodity='{commodity or 'Any'}')."
+
+    header = f"Top buying opportunities{f' in {portfolio_name}' if portfolio_name else ''}:"
+    lines = [header]
+    for _, r in sub.head(limit).iterrows():
+        lines.append(
+            f"- {r.get('Company')} ({r.get('Yahoo Symbol')}): "
+            f"Score={r.get('Buy Score')}/100 | {r.get('Mining Lifecycle', 'N/A')} | "
+            f"{r.get('Commodity', 'N/A')} | vsMetal3M={r.get('vs Metal 3M (%)', 'N/A')}% "
+            f"({r.get('Metal Divergence', 'N/A')}) | Runway={r.get('Cash Runway (Mos)', 'N/A')}m | "
+            f"Insider={r.get('Insider Signal', 'N/A')}"
+        )
+    return "\n".join(lines)
+
+
+def screen_buying_opportunities(
+    portfolio_name: str,
+    commodity: str = "",
+    min_score: int = 60,
+    exclude_high_dilution: bool = True,
+) -> str:
+    """
+    Screens a portfolio for buying opportunities matching a minimum Buy Score,
+    optional commodity filter (e.g. 'Gold', 'Silver'), and dilution safety filter.
+    """
+    data = pm.load_portfolio(portfolio_name)
+    tickers = data.get("tickers", [])
+    if not tickers:
+        return f"Portfolio '{portfolio_name}' has no tickers to screen."
+
+    ticker_tuples = [
+        (t.get("original", t.get("yahoo")), t.get("yahoo")) for t in tickers
+    ]
+    df = analyze_tickers(ticker_tuples)
+    return format_opportunities_summary(
+        df,
+        portfolio_name=portfolio_name,
+        commodity=commodity,
+        min_score=min_score,
+        exclude_high_dilution=exclude_high_dilution,
+    )

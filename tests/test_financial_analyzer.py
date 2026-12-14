@@ -1434,3 +1434,49 @@ def test_calculate_capital_allocation_plan():
     assert wpm_row["Deploy (EUR)"] == 1000.0
     assert dil_row["Deploy (EUR)"] == 0.0
     assert wpm_row["Est. Shares"] > 18.0
+
+
+def test_enrich_stock_info_and_fx_target_conversion():
+    import financial_analyzer as fa
+
+    fa._primary_info_cache.clear()
+    primary_info = {
+        "currency": "USD",
+        "targetMeanPrice": 200.0,
+        "recommendationKey": "buy",
+        "numberOfAnalystOpinions": 10,
+        "totalCash": 500_000_000,
+    }
+
+    with (
+        patch.object(fa, "_get_cached_primary_ticker", return_value=(primary_info, MagicMock())),
+        patch.object(fa, "_get_eur_rate", side_effect=lambda c: 0.90 if c == "USD" else 1.0),
+    ):
+        eur_info = {"longName": "Royal Gold Inc", "currency": "EUR"}
+        enriched = fa._enrich_stock_info("RG3.MU", "RG3.MU", eur_info)
+        assert enriched["_primarySymbol"] == "RGLD"
+        assert enriched["_targetFromPrimary"] is True
+        assert enriched["totalCash"] == 500_000_000
+
+        # 200 USD * 0.90 EUR/USD = 180 EUR; against 150 EUR price => +20.0% upside
+        analyst = fa._get_analyst_metrics(enriched, curr_p=150.0)
+        assert analyst["Target Price"] == 180.0
+        assert analyst["Target Upside (%)"] == 20.0
+
+
+def test_calculate_entry_timing_metrics():
+    from financial_analyzer import _calculate_entry_timing_metrics
+
+    dates = pd.date_range("2026-01-01", periods=30, freq="B")
+    hist = pd.DataFrame(
+        {
+            "High": [102.0] * 30,
+            "Low": [98.0] * 30,
+            "Close": [100.0] * 30,
+        },
+        index=dates,
+    )
+    res = _calculate_entry_timing_metrics(hist, curr_p=100.0, sma50=95.0, sma200=80.0)
+    assert res["ATR (%)"] == 4.0
+    assert res["vs SMA50 (%)"] == 5.3
+    assert res["vs SMA200 (%)"] == 25.0

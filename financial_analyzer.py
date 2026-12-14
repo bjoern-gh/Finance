@@ -327,6 +327,43 @@ PRIMARY_SYMBOL_MAP = {
 }
 
 
+_primary_info_cache: dict[str, tuple[float, dict, Any]] = {}
+_primary_info_lock = threading.Lock()
+_PRIMARY_CACHE_TTL_SECONDS = 300.0
+
+
+def _get_cached_primary_ticker(primary_symbol: str) -> tuple[dict, Any]:
+    """Fetch and cache primary-listing info and Ticker object (5-minute TTL)."""
+    now = time.monotonic()
+    with _primary_info_lock:
+        cached = _primary_info_cache.get(primary_symbol)
+        if cached and (now - cached[0]) < _PRIMARY_CACHE_TTL_SECONDS:
+            return cached[1], cached[2]
+
+    try:
+        p_obj = yf.Ticker(primary_symbol)
+        p_info = p_obj.info or {}
+        if not isinstance(p_info, dict):
+            p_info = {}
+    except (
+        requests.RequestException,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RuntimeError,
+    ) as e:
+        logger.debug(
+            f"Primary symbol fallback fetch failed for {primary_symbol}: {e}",
+            exc_info=True,
+        )
+        return {}, None
+
+    with _primary_info_lock:
+        _primary_info_cache[primary_symbol] = (now, p_info, p_obj)
+    return p_info, p_obj
+
+
 def _enrich_stock_info(
     original_ticker: str,
     yahoo_symbol: str,
@@ -354,21 +391,17 @@ def _enrich_stock_info(
     enriched["_primarySymbol"] = primary_symbol or yahoo_symbol
 
     if primary_symbol and primary_symbol != yahoo_symbol:
-        try:
-            p_obj = yf.Ticker(primary_symbol)
-            p_info = p_obj.info
-            if p_info:
-                enriched["_primaryCurrency"] = p_info.get("currency")
-                for key, val in p_info.items():
-                    if val is not None and (
-                        enriched.get(key) is None or enriched.get(key) == "N/A"
-                    ):
-                        enriched[key] = val
-        except Exception as e:
-            logger.debug(
-                f"Primary symbol fallback fetch failed for {primary_symbol}: {e}",
-                exc_info=True,
-            )
+        p_info, _ = _get_cached_primary_ticker(primary_symbol)
+        if p_info:
+            enriched["_primaryCurrency"] = p_info.get("currency")
+            had_target = enriched.get("targetMeanPrice") is not None
+            for key, val in p_info.items():
+                if val is not None and (
+                    enriched.get(key) is None or enriched.get(key) == "N/A"
+                ):
+                    enriched[key] = val
+            if not had_target and enriched.get("targetMeanPrice") is not None:
+                enriched["_targetFromPrimary"] = True
 
     return enriched
 
@@ -535,6 +568,13 @@ def _determine_trend_status(curr_p, sma200, sma50, rsi, pe_v, kgv_max: int) -> s
 # ── Known Royalty & Streaming Tickers & Keywords ──────────────────────────
 
 ROYALTY_STREAMING_REGISTRY = {
+    # Royal Gold
+    "RGLD",
+    "NASDAQ:RGLD",
+    "FRA:RYL",
+    "RYL.F",
+    "RYL",
+    "RG3.MU",
     # Franco-Nevada
     "FNV",
     "FNV.TO",
@@ -550,17 +590,12 @@ ROYALTY_STREAMING_REGISTRY = {
     "LSE:WPM",
     "WPM.L",
     "FRA:WPM",
-    # Royal Gold
-    "RGLD",
-    "NASDAQ:RGLD",
-    "FRA:RYL",
-    "RYL.F",
-    "RYL",
     # Triple Flag Precious Metals
     "TFPM",
     "TFPM.TO",
     "NYSE:TFPM",
     "TSX:TFPM",
+    "3Y0.F",
     # Osisko Gold Royalties
     "OR",
     "OR.TO",
@@ -584,6 +619,11 @@ ROYALTY_STREAMING_REGISTRY = {
     "MTA.TO",
     "NYSE:MTA",
     "TSX:MTA",
+    "X9C.F",
+    # Empress Royalty
+    "EMPR",
+    "EMPR.V",
+    "53G.F",
     # Altius Minerals
     "ALS.TO",
     "TSX:ALS",
@@ -1488,10 +1528,11 @@ def calculate_dilution_and_insider_signals(
     ticker_obj: Any,
     info: dict | None = None,
     fetch_statements: bool = True,
+    fallback_ticker_obj: Any = None,
 ) -> dict[str, Any]:
     """
     Extract YoY share dilution %, quarterly cash burn trend, and 6-month
-    insider buying conviction for a ticker.
+    insider buying conviction for a ticker (falling back to primary listing if needed).
     """
     held_insiders = (info or {}).get("heldPercentInsiders")
     insider_held_pct = (
@@ -1507,56 +1548,67 @@ def calculate_dilution_and_insider_signals(
         "Insider Net Shares (6M)": pd.NA,
         "Insider Held (%)": insider_held_pct,
     }
-    if not fetch_statements or ticker_obj is None:
+    if not fetch_statements or (ticker_obj is None and fallback_ticker_obj is None):
         return result
 
-    try:
-        q_bs = getattr(ticker_obj, "quarterly_balance_sheet", None)
-        dil = _compute_share_dilution_pct(q_bs)
-        if pd.isna(dil):
-            ann_bs = getattr(ticker_obj, "balance_sheet", None)
-            dil = _compute_share_dilution_pct(ann_bs)
-        result["Share Dilution 1Y (%)"] = dil
-    except (
-        requests.RequestException,
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        RuntimeError,
-    ) as e:
-        logger.debug(f"Share dilution fetch failed: {e}")
+    candidates = [obj for obj in (ticker_obj, fallback_ticker_obj) if obj is not None]
 
-    try:
-        q_cf = getattr(ticker_obj, "quarterly_cashflow", None)
-        result["Burn Trend"] = _compute_burn_trend(q_cf)
-    except (
-        requests.RequestException,
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        RuntimeError,
-    ) as e:
-        logger.debug(f"Quarterly cashflow fetch failed: {e}")
+    for obj in candidates:
+        if pd.notna(result["Share Dilution 1Y (%)"]):
+            break
+        try:
+            q_bs = getattr(obj, "quarterly_balance_sheet", None)
+            dil = _compute_share_dilution_pct(q_bs)
+            if pd.isna(dil):
+                ann_bs = getattr(obj, "balance_sheet", None)
+                dil = _compute_share_dilution_pct(ann_bs)
+            result["Share Dilution 1Y (%)"] = dil
+        except (
+            requests.RequestException,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            RuntimeError,
+        ) as e:
+            logger.debug(f"Share dilution fetch failed: {e}")
 
-    try:
-        ins_purch = getattr(ticker_obj, "insider_purchases", None)
-        ins_tx = None
-        if not isinstance(ins_purch, pd.DataFrame) or ins_purch.empty:
-            ins_tx = getattr(ticker_obj, "insider_transactions", None)
-        sig, net_sh = _compute_insider_signal(ins_purch, ins_tx)
-        result["Insider Signal"] = sig
-        result["Insider Net Shares (6M)"] = net_sh
-    except (
-        requests.RequestException,
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        RuntimeError,
-    ) as e:
-        logger.debug(f"Insider activity fetch failed: {e}")
+    for obj in candidates:
+        if result["Burn Trend"] != "N/A":
+            break
+        try:
+            q_cf = getattr(obj, "quarterly_cashflow", None)
+            result["Burn Trend"] = _compute_burn_trend(q_cf)
+        except (
+            requests.RequestException,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            RuntimeError,
+        ) as e:
+            logger.debug(f"Quarterly cashflow fetch failed: {e}")
+
+    for obj in candidates:
+        if result["Insider Signal"] != "N/A":
+            break
+        try:
+            ins_purch = getattr(obj, "insider_purchases", None)
+            ins_tx = None
+            if not isinstance(ins_purch, pd.DataFrame) or ins_purch.empty:
+                ins_tx = getattr(obj, "insider_transactions", None)
+            sig, net_sh = _compute_insider_signal(ins_purch, ins_tx)
+            result["Insider Signal"] = sig
+            result["Insider Net Shares (6M)"] = net_sh
+        except (
+            requests.RequestException,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            RuntimeError,
+        ) as e:
+            logger.debug(f"Insider activity fetch failed: {e}")
 
     return result
 
@@ -1820,6 +1872,51 @@ def _get_52w_metrics(info: dict, curr_p: float) -> dict:
     return result
 
 
+def _calculate_entry_timing_metrics(
+    hist: pd.DataFrame, curr_p: float, sma50: Any, sma200: Any
+) -> dict[str, Any]:
+    """Calculate volatility-normalized ATR (%) and distances to SMA50/SMA200."""
+    atr_pct: Any = pd.NA
+    vs_sma50: Any = pd.NA
+    vs_sma200: Any = pd.NA
+
+    if (
+        isinstance(hist, pd.DataFrame)
+        and not hist.empty
+        and {"High", "Low", "Close"}.issubset(hist.columns)
+        and len(hist) >= 15
+        and pd.notna(curr_p)
+        and float(curr_p) > 0
+    ):
+        high = pd.to_numeric(hist["High"], errors="coerce")
+        low = pd.to_numeric(hist["Low"], errors="coerce")
+        close = pd.to_numeric(hist["Close"], errors="coerce")
+        prev_close = close.shift(1)
+        tr = pd.concat(
+            [
+                (high - low).abs(),
+                (high - prev_close).abs(),
+                (low - prev_close).abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        atr14 = tr.ewm(alpha=1.0 / 14, min_periods=14, adjust=False).mean().iloc[-1]
+        if pd.notna(atr14) and float(atr14) >= 0:
+            atr_pct = round(float(atr14) / float(curr_p) * 100.0, 1)
+
+    if pd.notna(curr_p):
+        if isinstance(sma50, (int, float)) and not pd.isna(sma50) and float(sma50) > 0:
+            vs_sma50 = round((float(curr_p) - float(sma50)) / float(sma50) * 100.0, 1)
+        if isinstance(sma200, (int, float)) and not pd.isna(sma200) and float(sma200) > 0:
+            vs_sma200 = round((float(curr_p) - float(sma200)) / float(sma200) * 100.0, 1)
+
+    return {
+        "ATR (%)": atr_pct,
+        "vs SMA50 (%)": vs_sma50,
+        "vs SMA200 (%)": vs_sma200,
+    }
+
+
 # ── Analyst consensus & Buy score calculations ──────────────────────────────
 
 
@@ -1840,9 +1937,20 @@ def _get_analyst_metrics(info: dict, curr_p: float) -> dict:
         and isinstance(target_mean, (int, float))
         and target_mean > 0
     ):
-        result["Target Price"] = round(float(target_mean), 2)
+        target_val = float(target_mean)
+        # Convert primary listing target currency to trading currency when enriched across listings
+        if info.get("_targetFromPrimary"):
+            target_curr = info.get("_primaryCurrency")
+            trade_curr = info.get("currency")
+            if target_curr and trade_curr and target_curr != trade_curr:
+                rate_target_eur = _get_eur_rate(target_curr)
+                rate_trade_eur = _get_eur_rate(trade_curr)
+                if rate_target_eur > 0 and rate_trade_eur > 0:
+                    target_val = target_val * (rate_target_eur / rate_trade_eur)
+
+        result["Target Price"] = round(target_val, 2)
         if not pd.isna(curr_p) and curr_p > 0:
-            upside = ((target_mean - curr_p) / curr_p) * 100
+            upside = ((target_val - curr_p) / curr_p) * 100
             result["Target Upside (%)"] = round(upside, 1)
 
     if rec_key and isinstance(rec_key, str) and rec_key != "none":
@@ -2378,6 +2486,9 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
         "Price": pd.NA,
         "SMA200": pd.NA,
         "SMA50": pd.NA,
+        "ATR (%)": pd.NA,
+        "vs SMA50 (%)": pd.NA,
+        "vs SMA200 (%)": pd.NA,
         "RSI": pd.NA,
         "P/E (KGV)": pd.NA,
         "Trend": "N/A",
@@ -2437,11 +2548,17 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
 
     try:
         ticker_obj = yf.Ticker(yahoo_symbol)
-        info = ticker_obj.info
+        raw_info = ticker_obj.info
+        info = _enrich_stock_info(original_ticker, yahoo_symbol, raw_info, ticker_obj)
         company_name = info.get("longName") or info.get("shortName", "N/A")
     except Exception as e:
         logger.warning(f"[{original_ticker}] Info fetch failed: {e}", exc_info=True)
         return {**_empty, "Company": company_name, "Status": f"Info fetch failed: {e}"}
+
+    primary_sym = info.get("_primarySymbol")
+    primary_ticker_obj = None
+    if primary_sym and primary_sym != yahoo_symbol:
+        _, primary_ticker_obj = _get_cached_primary_ticker(primary_sym)
 
     # Read config values at call time so tests can patch `financial_analyzer.config`
     sma_period = config.getint("General", "sma_period", fallback=SMA_PERIOD)
@@ -2524,6 +2641,9 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
                 yahoo_symbol,
             )
             w52 = _get_52w_metrics(info, curr_p)
+            entry_timing = _calculate_entry_timing_metrics(
+                hist_short, curr_p, sma50, sma200
+            )
             analyst = _get_analyst_metrics(info, curr_p)
             metal_rel = calculate_metal_relative_metrics(
                 hist_short,
@@ -2532,7 +2652,10 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
             )
             is_resource_stock = optional.get("Commodity") not in ("N/A", "Non-Resource")
             dilution_insider = calculate_dilution_and_insider_signals(
-                ticker_obj, info=info, fetch_statements=is_resource_stock
+                ticker_obj,
+                info=info,
+                fetch_statements=is_resource_stock,
+                fallback_ticker_obj=primary_ticker_obj,
             )
 
             interim = {
@@ -2542,6 +2665,7 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
                 "Trend": trend,
                 "RSI": rsi_reported,
                 **w52,
+                **entry_timing,
                 **optional,
                 **analyst,
                 **metal_rel,
@@ -2564,6 +2688,7 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
                 "Price (EUR)": price_eur if currency != "EUR" else pd.NA,
                 "SMA200": round(sma200, 2) if not pd.isna(sma200) else pd.NA,
                 "SMA50": round(sma50, 2) if not pd.isna(sma50) else pd.NA,
+                **entry_timing,
                 "RSI": rsi_reported,
                 "P/E (KGV)": (
                     round(pe_v, 2)
@@ -2662,6 +2787,9 @@ def analyze_tickers(ticker_tuples_list: list[tuple[str, str]]) -> pd.DataFrame:
             "Price (EUR)",
             "SMA200",
             "SMA50",
+            "ATR (%)",
+            "vs SMA50 (%)",
+            "vs SMA200 (%)",
             "RSI",
             "P/E (KGV)",
             "EV/EBITDA",

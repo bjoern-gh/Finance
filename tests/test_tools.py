@@ -173,3 +173,80 @@ def test_tools_get_macro_pulse_summary():
         res = tools.get_macro_pulse_summary()
         assert "Gold (GC=F)" in res
         assert "85.48x" in res
+
+
+def test_tools_screen_buying_opportunities(tmp_path, monkeypatch):
+    import pandas as pd
+
+    monkeypatch.setattr(pm, "PORTFOLIOS_DIR", tmp_path)
+    pm.save_portfolio(
+        "Metals",
+        [
+            {"original": "WPM", "yahoo": "WPM", "display_name": "Wheaton"},
+            {"original": "BAD", "yahoo": "BAD", "display_name": "Dilutive"},
+        ],
+    )
+    mock_df = pd.DataFrame(
+        [
+            {
+                "Company": "Wheaton",
+                "Yahoo Symbol": "WPM",
+                "Mining Lifecycle": "Royalty & Streaming",
+                "Commodity": "Gold",
+                "Buy Score": 82,
+                "Dilution Risk": "Low (Cash Flow +)",
+                "vs Metal 3M (%)": -6.0,
+                "Metal Divergence": "Lagging Metal (Setup)",
+                "Cash Runway (Mos)": pd.NA,
+                "Insider Signal": "Net Buying",
+                "Status": "OK",
+            },
+            {
+                "Company": "Dilutive",
+                "Yahoo Symbol": "BAD",
+                "Mining Lifecycle": "Junior Explorer",
+                "Commodity": "Gold",
+                "Buy Score": 70,
+                "Dilution Risk": "High (< 12 mos)",
+                "Status": "OK",
+            },
+        ]
+    )
+    with patch("tools.analyze_tickers", return_value=mock_df):
+        res = tools.screen_buying_opportunities("Metals", commodity="Gold", min_score=65)
+        assert "Wheaton" in res
+        assert "Dilutive" not in res
+
+
+def test_main_opportunity_digest_and_webhook(monkeypatch):
+    import pandas as pd
+
+    import main as cli_main
+
+    df = pd.DataFrame(
+        [
+            {
+                "Company": "Silvercorp",
+                "Yahoo Symbol": "SVM",
+                "Mining Lifecycle": "Producer",
+                "Commodity": "Silver",
+                "Buy Score": 78,
+                "Dilution Risk": "Low (Cash Flow +)",
+                "vs Metal 3M (%)": -7.5,
+                "Insider Signal": "Net Buying",
+                "Status": "OK",
+            }
+        ]
+    )
+    digest = cli_main.format_opportunity_digest(
+        df, portfolio_name="Metals", macro={"ratios": {"gold_silver_ratio": 84.0, "gsr_signal": "Silver Cheap (>80)"}}
+    )
+    assert "Silvercorp" in digest
+    assert "84.0x" in digest
+
+    monkeypatch.setenv("ALERT_WEBHOOK_URL", "https://example.com/webhook")
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status.return_value = None
+    with patch("main.requests.post", return_value=mock_resp) as mock_post:
+        assert cli_main.send_webhook_alert(digest) is True
+        mock_post.assert_called_once()

@@ -27,6 +27,7 @@ except ImportError:
     pass
 
 import portfolio_manager as pm
+from agent import create_default_agent
 from financial_analyzer import (
     COMMODITY_BENCHMARK_MAP,
     analyze_tickers,
@@ -314,6 +315,14 @@ def get_column_config(df: pd.DataFrame) -> dict:
             )
             continue
 
+        if col in ["ATR (%)", "vs SMA50 (%)", "vs SMA200 (%)"]:
+            config[col] = st.column_config.NumberColumn(
+                col.replace(" (%)", ""),
+                help="Volatility (14-day ATR %) or current price distance to moving average",
+                format="%.1f%%",
+            )
+            continue
+
         if col == "Insider Net Shares (6M)":
             config[col] = st.column_config.NumberColumn(
                 "Insider Net (6M)",
@@ -497,6 +506,17 @@ def style_dataframe(df: pd.DataFrame):
             return "color: #4caf50;"
         return ""
 
+    def color_sma_dist(val):
+        try:
+            v = float(val)
+            if -5.0 <= v <= 3.0:
+                return "color: #29b6f6; font-weight: bold;"
+            elif v >= 25.0:
+                return "color: #ff9800;"
+        except (TypeError, ValueError):
+            pass
+        return ""
+
     styler = df.style
     if "Buy Score" in df.columns:
         styler = styler.map(color_buy_score, subset=["Buy Score"])
@@ -528,6 +548,10 @@ def style_dataframe(df: pd.DataFrame):
         styler = styler.map(color_insider_signal, subset=["Insider Signal"])
     if "Burn Trend" in df.columns:
         styler = styler.map(color_burn_trend, subset=["Burn Trend"])
+    if "vs SMA50 (%)" in df.columns:
+        styler = styler.map(color_sma_dist, subset=["vs SMA50 (%)"])
+    if "vs SMA200 (%)" in df.columns:
+        styler = styler.map(color_sma_dist, subset=["vs SMA200 (%)"])
 
     # Automatic formatting as default:
     # Shorten values to 2 digits after separator (e.g. 1.20 not 1.200000)
@@ -817,6 +841,149 @@ def build_metal_comparison_chart(
             "x": 1,
         },
         margin={"l": 0, "r": 0, "t": 40, "b": 0},
+    )
+    fig.update_xaxes(gridcolor="rgba(148, 163, 184, 0.15)")
+    fig.update_yaxes(gridcolor="rgba(148, 163, 184, 0.15)")
+    return fig
+
+
+def build_opportunity_scatter(df: pd.DataFrame) -> go.Figure | None:
+    """Build a Buy Score vs. Metal 3M Spread scatter map colored by Lassonde stage."""
+    if df is None or df.empty:
+        return None
+    if "Buy Score" not in df.columns or "vs Metal 3M (%)" not in df.columns:
+        return None
+
+    plot_df = df.copy()
+    plot_df["_x"] = pd.to_numeric(plot_df["vs Metal 3M (%)"], errors="coerce")
+    plot_df["_y"] = pd.to_numeric(plot_df["Buy Score"], errors="coerce")
+    plot_df = plot_df.dropna(subset=["_x", "_y"])
+    if plot_df.empty:
+        return None
+
+    stage_colors = {
+        "Royalty & Streaming": "#a855f7",
+        "Producer": "#22c55e",
+        "Developer": "#3b82f6",
+        "Junior Explorer": "#f59e0b",
+    }
+
+    fig = go.Figure()
+    stages = plot_df.get("Mining Lifecycle", pd.Series(["Other"] * len(plot_df)))
+    for stage in stages.unique():
+        sub = plot_df[stages == stage]
+        hover_txt = [
+            (
+                f"<b>{r.get('Company', '')}</b> ({r.get('Yahoo Symbol', '')})<br>"
+                f"Score: {r.get('Buy Score')}/100 | {r.get('Commodity', 'N/A')}<br>"
+                f"vs Metal 3M: {r.get('vs Metal 3M (%)')}% | Runway: {r.get('Cash Runway (Mos)', 'N/A')}m<br>"
+                f"Dilution: {r.get('Dilution Risk', 'N/A')} | Insider: {r.get('Insider Signal', 'N/A')}"
+            )
+            for _, r in sub.iterrows()
+        ]
+        fig.add_trace(
+            go.Scatter(
+                x=sub["_x"],
+                y=sub["_y"],
+                mode="markers+text",
+                name=str(stage),
+                text=sub["Yahoo Symbol"],
+                textposition="top center",
+                textfont={"size": 10},
+                marker={
+                    "size": 12,
+                    "color": stage_colors.get(str(stage), "#94a3b8"),
+                    "line": {"width": 1, "color": "white"},
+                },
+                hovertext=hover_txt,
+                hoverinfo="text",
+            )
+        )
+
+    fig.add_vline(x=-5, line_dash="dash", line_color="#14b8a6")
+    fig.add_hline(y=60, line_dash="dash", line_color="#22c55e")
+    fig.update_layout(
+        title="Opportunity map: Buy Score vs. 3M metal spread (top-left = catch-up setups)",
+        xaxis_title="vs Metal 3M (%)",
+        yaxis_title="Buy Score (0–100)",
+        height=440,
+        template="plotly_dark",
+        font={"family": "Inter, -apple-system, BlinkMacSystemFont, sans-serif"},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin={"l": 10, "r": 10, "t": 45, "b": 10},
+    )
+    fig.update_xaxes(gridcolor="rgba(148, 163, 184, 0.15)")
+    fig.update_yaxes(range=[0, 105], gridcolor="rgba(148, 163, 184, 0.15)")
+    return fig
+
+
+def build_peer_comparison_chart(
+    symbols: list[str], period: str = "1y", benchmark_symbol: str | None = None
+) -> go.Figure | None:
+    """Build an indexed (Base = 100) relative performance chart across multiple peers."""
+    all_syms = list(dict.fromkeys([s for s in symbols if s]))
+    if benchmark_symbol and benchmark_symbol not in all_syms:
+        all_syms.append(benchmark_symbol)
+    if len(all_syms) < 2:
+        return None
+
+    series_list = []
+    for sym in all_syms:
+        h = get_price_history_cached(sym, period)
+        if h.empty or "Close" not in h.columns:
+            continue
+        s = h["Close"].dropna().copy()
+        if isinstance(s.index, pd.DatetimeIndex) and s.index.tz is not None:
+            s.index = s.index.tz_localize(None)
+        s.index = s.index.normalize()
+        s = s[~s.index.duplicated(keep="last")]
+        series_list.append(s.rename(sym))
+
+    if len(series_list) < 2:
+        return None
+
+    aligned = pd.concat(series_list, axis=1, join="inner").dropna()
+    if len(aligned) < 2:
+        return None
+
+    fig = go.Figure()
+    for col in aligned.columns:
+        base = float(aligned[col].iloc[0])
+        if base <= 0:
+            continue
+        norm = aligned[col] / base * 100.0
+        is_bench = col == benchmark_symbol
+        fig.add_trace(
+            go.Scatter(
+                x=aligned.index,
+                y=norm,
+                name=f"{col} (Benchmark)" if is_bench else col,
+                line={
+                    "width": 2.5 if is_bench else 2.0,
+                    "dash": "dash" if is_bench else "solid",
+                },
+            )
+        )
+
+    fig.add_hline(y=100, line_dash="dot", line_color="#94a3b8")
+    fig.update_layout(
+        title=f"Indexed peer comparison (Base = 100 · {period})",
+        yaxis_title="Indexed Price (Base = 100)",
+        height=420,
+        template="plotly_dark",
+        font={"family": "Inter, -apple-system, BlinkMacSystemFont, sans-serif"},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        hovermode="x unified",
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "right",
+            "x": 1,
+        },
+        margin={"l": 10, "r": 10, "t": 45, "b": 10},
     )
     fig.update_xaxes(gridcolor="rgba(148, 163, 184, 0.15)")
     fig.update_yaxes(gridcolor="rgba(148, 163, 184, 0.15)")
@@ -1710,6 +1877,9 @@ def render_analysis_results(
             "Price (EUR)",
             "SMA200",
             "SMA50",
+            "ATR (%)",
+            "vs SMA50 (%)",
+            "vs SMA200 (%)",
             "RSI",
             "P/E (KGV)",
             "Trend",
@@ -2076,6 +2246,24 @@ def render_analysis_results(
                 )
 
         st.subheader(":material/table_chart: Full Portfolio Analysis")
+        show_opp_map = st.toggle(
+            ":material/scatter_plot: Show opportunity map (Buy Score vs. metal spread)",
+            value=False,
+            key=f"show_opp_map_{portfolio_name}",
+        )
+        if show_opp_map:
+            scatter_fig = build_opportunity_scatter(view_df)
+            if scatter_fig:
+                st.plotly_chart(
+                    scatter_fig,
+                    width="stretch",
+                    alt="Opportunity map plotting Buy Score against 3-month metal performance spread",
+                )
+            else:
+                st.info(
+                    "Not enough resource metal-relative data to plot the opportunity map."
+                )
+
         if (
             "Mining Lifecycle" in view_df.columns
             and "Commodity" in view_df.columns
@@ -2357,6 +2545,149 @@ def render_charts_tab():
                 f"Not enough overlapping data to compare {yahoo_symbol} with {benchmark_sym}."
             )
 
+    # Multi-stock peer comparison
+    peer_candidates = [sym for sym in options.values() if sym != yahoo_symbol]
+    if peer_candidates:
+        with st.container(border=True):
+            p1, p2 = st.columns([3, 1.5], vertical_alignment="bottom")
+            selected_peers = p1.multiselect(
+                "Compare peers (indexed Base = 100)",
+                options=peer_candidates,
+                default=[],
+                max_selections=4,
+                key="chart_peer_multiselect",
+            )
+            peer_bench = p2.selectbox(
+                "Overlay metal benchmark",
+                options=["None", "GC=F", "SI=F", "PL=F", "HG=F"],
+                index=1,
+                key="chart_peer_benchmark",
+            )
+            if selected_peers:
+                bench_arg = None if peer_bench == "None" else peer_bench
+                with st.spinner("Building peer comparison..."):
+                    peer_fig = build_peer_comparison_chart(
+                        [yahoo_symbol, *selected_peers],
+                        period=period,
+                        benchmark_symbol=bench_arg,
+                    )
+                if peer_fig:
+                    st.plotly_chart(
+                        peer_fig,
+                        width="stretch",
+                        alt="Indexed peer comparison chart",
+                    )
+                else:
+                    st.info("Insufficient overlapping price history for selected peers.")
+
+
+# ── Tab: AI Analyst ───────────────────────────────────────────────────────────
+
+
+def _safe_secret(name: str) -> str:
+    """Read optional secret from st.secrets without crashing if secrets.toml is absent."""
+    try:
+        from streamlit.errors import StreamlitAPIException
+
+        try:
+            return str(st.secrets.get(name, "") or "")
+        except (StreamlitAPIException, FileNotFoundError, KeyError, AttributeError, OSError):
+            return ""
+    except ImportError:
+        return ""
+
+
+@st.fragment
+def render_ai_analyst_tab():
+    """Interactive AI portfolio analyst (free Local Copilot by default, optional Gemini/local LLM)."""
+    st.subheader(":material/smart_toy: AI portfolio analyst")
+    st.caption(
+        "Runs **free & offline** via the built-in Local Portfolio Copilot by default, "
+        "or connects to **Google Gemini** (`GEMINI_API_KEY`) / a local OpenAI-compatible endpoint (`LLM_BASE_URL`)."
+    )
+
+    with st.expander(":material/tune: Optional Gemini / local LLM settings", expanded=False):
+        c1, c2 = st.columns(2)
+        custom_key = c1.text_input(
+            "Gemini API key (optional, free tier)",
+            value="",
+            type="password",
+            key="ai_gemini_key",
+            help="Leave empty to use GEMINI_API_KEY env/secrets or the zero-cost Local Copilot.",
+        )
+        custom_url = c2.text_input(
+            "Custom OpenAI-compatible base URL (optional)",
+            value="",
+            placeholder="e.g. http://localhost:11434/v1",
+            key="ai_custom_base_url",
+        )
+
+    effective_key = custom_key.strip() or os.environ.get("GEMINI_API_KEY", "").strip() or _safe_secret("GEMINI_API_KEY")
+    effective_url = custom_url.strip() or os.environ.get("LLM_BASE_URL", "").strip() or _safe_secret("LLM_BASE_URL")
+
+    portfolio_name = st.session_state.current_portfolio
+    analysis_df = st.session_state.analysis_results
+
+    agent, backend_label = create_default_agent(
+        analysis_df=analysis_df,
+        gemini_api_key=effective_key or None,
+        base_url=effective_url or None,
+    )
+    st.caption(f"Active backend: **{backend_label}** · Portfolio: **{portfolio_name or 'None'}**")
+
+    if "ai_messages" not in st.session_state:
+        st.session_state.ai_messages = []
+
+    suggestions = [
+        "Summarize precious metals macro",
+        "Top catch-up setups lagging metal",
+        "Check cash runway & dilution risks",
+        "Which stocks have insider buying?",
+        "Where should I deploy €1,000?",
+    ]
+    picked_suggestion = None
+    if not st.session_state.ai_messages:
+        picked_suggestion = st.pills(
+            "Quick questions:",
+            options=suggestions,
+            default=None,
+            key="ai_suggestion_pills",
+        )
+
+    for msg in st.session_state.ai_messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+
+    user_prompt = st.chat_input(
+        "Ask about macro ratios, lagging miners, dilution risks, insider buys, or EUR deployment...",
+        submit_mode="disable",
+        key="ai_analyst_chat_input",
+    )
+    prompt_to_run = user_prompt or picked_suggestion
+
+    if prompt_to_run:
+        st.session_state.ai_messages.append({"role": "user", "content": prompt_to_run})
+        with st.chat_message("user"):
+            st.markdown(prompt_to_run)
+
+        with st.chat_message("assistant"):
+            with st.status(":shimmer[Analyzing portfolio & metal signals]", type="compact") as status:
+                reply = agent.run(
+                    prompt_to_run,
+                    current_portfolio=portfolio_name,
+                    analysis_df=analysis_df,
+                )
+                status.update(label="Analysis complete", state="complete")
+            st.markdown(reply)
+
+        st.session_state.ai_messages.append({"role": "assistant", "content": reply})
+
+    if st.session_state.ai_messages and st.button(
+        ":material/delete_sweep: Clear chat", key="clear_ai_chat"
+    ):
+        st.session_state.ai_messages = []
+        st.rerun()
+
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
@@ -2372,11 +2703,12 @@ def main():
     st.title(":material/trending_up: Financial Analysis")
     st.caption("Powered by Yahoo Finance · yfinance · Streamlit")
 
-    tab1, tab2, tab3 = st.tabs(
+    tab1, tab2, tab3, tab4 = st.tabs(
         [
             ":material/add_circle: Build portfolio",
             ":material/analytics: Analysis",
             ":material/show_chart: Charts",
+            ":material/smart_toy: AI analyst",
         ]
     )
     with tab1:
@@ -2385,6 +2717,8 @@ def main():
         render_analysis_tab()
     with tab3:
         render_charts_tab()
+    with tab4:
+        render_ai_analyst_tab()
 
 
 if __name__ == "__main__":

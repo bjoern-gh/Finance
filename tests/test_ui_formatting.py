@@ -5,6 +5,8 @@ import pandas as pd
 from streamlit_app import (
     KNOWN_FLOAT_COLUMNS,
     build_metal_comparison_chart,
+    build_opportunity_scatter,
+    build_peer_comparison_chart,
     build_snowflake_radar,
     format_2_decimals,
     format_target_upside,
@@ -298,3 +300,52 @@ def test_streamlit_app_renders_macro_pulse_and_analysis(monkeypatch):
     assert not at.exception
     assert any("Gold / Silver ratio" in m.label for m in at.metric)
     assert any("Gold/Silver Ratio" in info.value for info in at.info)
+    assert any("AI portfolio analyst" in sh.value for sh in at.subheader)
+
+
+def test_opportunity_scatter_and_peer_comparison_charts(monkeypatch):
+    df = pd.DataFrame(
+        [
+            {
+                "Company": "Wheaton",
+                "Yahoo Symbol": "WPM",
+                "Mining Lifecycle": "Royalty & Streaming",
+                "Commodity": "Gold",
+                "Buy Score": 82,
+                "vs Metal 3M (%)": -6.5,
+                "Dilution Risk": "Low (Cash Flow +)",
+                "Insider Signal": "Net Buying",
+            },
+            {
+                "Company": "AbraSilver",
+                "Yahoo Symbol": "ABRA.V",
+                "Mining Lifecycle": "Developer",
+                "Commodity": "Silver",
+                "Buy Score": 74,
+                "vs Metal 3M (%)": -9.0,
+                "Dilution Risk": "Low (> 36 mos)",
+                "Insider Signal": "Neutral",
+            },
+        ]
+    )
+    scatter = build_opportunity_scatter(df)
+    assert scatter is not None
+    assert len(scatter.data) == 2
+
+    dates = pd.date_range("2026-01-01", periods=10, freq="B")
+    h1 = pd.DataFrame({"Close": [10.0 + i for i in range(10)]}, index=dates)
+    h2 = pd.DataFrame({"Close": [20.0 + i * 0.5 for i in range(10)]}, index=dates)
+    h3 = pd.DataFrame({"Close": [2500.0 + i * 5 for i in range(10)]}, index=dates)
+    hist_map = {"WPM": h1, "RGLD": h2, "GC=F": h3}
+    monkeypatch.setattr(
+        "streamlit_app.get_price_history_cached", lambda sym, period="1y": hist_map[sym]
+    )
+    peer_fig = build_peer_comparison_chart(["WPM", "RGLD"], period="1y", benchmark_symbol="GC=F")
+    assert peer_fig is not None
+    assert len(peer_fig.data) == 3
+
+    cfg_df = pd.DataFrame({"ATR (%)": [4.2], "vs SMA50 (%)": [-2.5], "vs SMA200 (%)": [8.1]})
+    cfg = get_column_config(cfg_df)
+    assert cfg["ATR (%)"]["type_config"]["format"] == "%.1f%%"
+    assert cfg["vs SMA50 (%)"]["type_config"]["format"] == "%.1f%%"
+    assert cfg["vs SMA200 (%)"]["type_config"]["format"] == "%.1f%%"
