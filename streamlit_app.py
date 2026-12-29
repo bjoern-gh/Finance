@@ -27,11 +27,14 @@ except ImportError:
     pass
 
 import portfolio_manager as pm
+import snapshot_manager as sm
 from agent import create_default_agent
 from financial_analyzer import (
     COMMODITY_BENCHMARK_MAP,
     analyze_tickers,
     calculate_capital_allocation_plan,
+    evaluate_alerts,
+    find_duplicate_holdings,
     format_large_number,
     get_financial_metrics,
     get_precious_metals_macro,
@@ -331,6 +334,22 @@ def get_column_config(df: pd.DataFrame) -> dict:
             )
             continue
 
+        if col == "Δ Score":
+            config[col] = st.column_config.NumberColumn(
+                "Δ Score",
+                help="Buy Score change vs. previous saved snapshot",
+                format="%+.0f",
+            )
+            continue
+
+        if col in ["Δ Price (%)", "Δ RSI"]:
+            config[col] = st.column_config.NumberColumn(
+                col,
+                help="Change vs. previous saved snapshot",
+                format="%+.1f%%" if "%" in col else "%+.1f",
+            )
+            continue
+
         if col in [
             "Mining Lifecycle",
             "Commodity",
@@ -340,6 +359,10 @@ def get_column_config(df: pd.DataFrame) -> dict:
             "Metal Divergence",
             "Burn Trend",
             "Insider Signal",
+            "Jurisdiction",
+            "Jurisdiction Tier",
+            "Score Change",
+            "Primary Symbol",
         ]:
             config[col] = st.column_config.TextColumn(
                 col,
@@ -517,9 +540,38 @@ def style_dataframe(df: pd.DataFrame):
             pass
         return ""
 
+    def color_delta_score(val):
+        try:
+            v = float(val)
+            if v >= 5:
+                return "background-color: #1b5e20; color: white; font-weight: bold;"
+            elif v > 0:
+                return "color: #4caf50; font-weight: bold;"
+            elif v <= -5:
+                return "background-color: #b71c1c; color: white; font-weight: bold;"
+            elif v < 0:
+                return "color: #f44336;"
+        except (TypeError, ValueError):
+            pass
+        return ""
+
+    def color_jurisdiction(val):
+        v = str(val)
+        if v == "Tier 1 (Low Risk)":
+            return "color: #4caf50; font-weight: bold;"
+        elif v == "Tier 3 (Elevated)":
+            return "background-color: #e65100; color: white; font-weight: bold;"
+        elif v == "Diversified":
+            return "color: #38bdf8;"
+        return ""
+
     styler = df.style
     if "Buy Score" in df.columns:
         styler = styler.map(color_buy_score, subset=["Buy Score"])
+    if "Δ Score" in df.columns:
+        styler = styler.map(color_delta_score, subset=["Δ Score"])
+    if "Jurisdiction Tier" in df.columns:
+        styler = styler.map(color_jurisdiction, subset=["Jurisdiction Tier"])
     if "Opportunity Rating" in df.columns:
         styler = styler.map(color_opportunity, subset=["Opportunity Rating"])
     if "Target Upside (%)" in df.columns:
@@ -1039,6 +1091,19 @@ def render_resource_badges_and_metrics(row: dict):
             f":green-badge[:material/savings: Net Cash: {net_cash_pct:.1f}% of Cap]"
         )
 
+    jur_tier = row.get("Jurisdiction Tier")
+    jur_name = row.get("Jurisdiction")
+    if pd.notna(jur_tier) and jur_tier not in ("N/A", "Unclassified"):
+        j_lbl = f"{jur_tier}: {jur_name}" if jur_name and jur_name != "N/A" else str(jur_tier)
+        if jur_tier == "Tier 1 (Low Risk)":
+            badge_parts.append(f":green-badge[:material/public: {j_lbl}]")
+        elif jur_tier == "Tier 3 (Elevated)":
+            badge_parts.append(f":red-badge[:material/flag: {j_lbl}]")
+        elif jur_tier == "Diversified":
+            badge_parts.append(f":blue-badge[:material/language: {j_lbl}]")
+        else:
+            badge_parts.append(f":orange-badge[:material/location_on: {j_lbl}]")
+
     if badge_parts:
         st.markdown(" ".join(badge_parts))
 
@@ -1211,6 +1276,8 @@ def init_state():
         st.session_state.current_portfolio = portfolios[0] if portfolios else None
     if "analysis_results" not in st.session_state:
         st.session_state.analysis_results = None
+    if "snapshot_summary" not in st.session_state:
+        st.session_state.snapshot_summary = None
     if "last_analyzed_portfolio" not in st.session_state:
         st.session_state.last_analyzed_portfolio = None
     if "creating_portfolio" not in st.session_state:
@@ -1822,8 +1889,13 @@ def render_analysis_tab():
 
     if run:
         with st.spinner("Fetching data from Yahoo Finance..."):
-            df = run_analysis_cached(ticker_tuples)
-        st.session_state.analysis_results = df
+            raw_df = run_analysis_cached(ticker_tuples)
+        prev_snaps = sm.load_snapshots(portfolio_name)
+        prev_snap = prev_snaps[-1] if prev_snaps else None
+        enriched_df, snap_summary = sm.compute_snapshot_deltas(raw_df, prev_snap)
+        sm.save_snapshot(portfolio_name, raw_df)
+        st.session_state.analysis_results = enriched_df
+        st.session_state.snapshot_summary = snap_summary
         st.session_state.last_analyzed_portfolio = portfolio_name
 
     df = st.session_state.analysis_results
@@ -1850,13 +1922,94 @@ def render_analysis_results(
             f":material/check_circle: Results — {len(success_df)} stocks loaded"
         )
 
+        # ── Cross-listed duplicate warning ──
+        dupes = find_duplicate_holdings(success_df)
+        if dupes:
+            dupe_txt = " · ".join(
+                f"{', '.join(d['symbols'])} → `{d['primary_symbol']}`" for d in dupes
+            )
+            st.warning(
+                f"Detected {len(dupes)} cross-listed duplicate group(s) pointing to the same underlying company: {dupe_txt}",
+                icon=":material/content_copy:",
+            )
+
+        # ── Snapshot delta summary ("What changed since last scan") ──
+        snap_summary = st.session_state.get("snapshot_summary") or {}
+        if snap_summary.get("has_previous"):
+            change_parts = []
+            if snap_summary.get("new_top_opportunities"):
+                change_parts.append(
+                    "New Top Opps: " + ", ".join(snap_summary["new_top_opportunities"][:4])
+                )
+            if snap_summary.get("biggest_gainers"):
+                change_parts.append(
+                    "Biggest gainers: " + ", ".join(snap_summary["biggest_gainers"])
+                )
+            if snap_summary.get("biggest_drops"):
+                change_parts.append(
+                    "Biggest drops: " + ", ".join(snap_summary["biggest_drops"])
+                )
+            if snap_summary.get("new_high_dilution"):
+                change_parts.append(
+                    "New High Dilution: " + ", ".join(snap_summary["new_high_dilution"][:3])
+                )
+            if change_parts:
+                prev_ts = snap_summary.get("previous_timestamp", "previous scan")
+                st.info(
+                    f"Changes since `{prev_ts}`: " + " · ".join(change_parts),
+                    icon=":material/history:",
+                )
+
+        # ── Configurable in-app alert banner ──
+        with st.expander(
+            ":material/notifications_active: Smart buying alerts (customize thresholds)",
+            expanded=False,
+        ):
+            ac1, ac2, ac3, ac4 = st.columns(4)
+            alert_min_score = ac1.number_input(
+                "Min Buy Score", min_value=0, max_value=100, value=75, step=5,
+                key=f"alert_score_{portfolio_name}",
+            )
+            alert_max_rsi = ac2.number_input(
+                "Max Oversold RSI", min_value=10.0, max_value=60.0, value=35.0, step=5.0,
+                key=f"alert_rsi_{portfolio_name}",
+            )
+            alert_lag = ac3.number_input(
+                "Max vs Metal 3M (%)", min_value=-50.0, max_value=0.0, value=-8.0, step=1.0,
+                key=f"alert_lag_{portfolio_name}",
+            )
+            alert_safe_only = ac4.toggle(
+                "Exclude High Dilution", value=True,
+                key=f"alert_safe_{portfolio_name}",
+            )
+            triggered = evaluate_alerts(
+                success_df,
+                rules={
+                    "min_buy_score": alert_min_score,
+                    "max_rsi": alert_max_rsi,
+                    "max_vs_metal_3m": alert_lag,
+                    "require_low_dilution": alert_safe_only,
+                    "alert_insider_buying": True,
+                },
+            )
+            if triggered:
+                st.success(f"{len(triggered)} alert(s) triggered!")
+                st.dataframe(pd.DataFrame(triggered), width="stretch", hide_index=True)
+            else:
+                st.caption("No stocks currently trigger these alert rules.")
+
         display_cols = [
             "Company",
             "Yahoo Symbol",
             "Business Model",
             "Mining Lifecycle",
             "Commodity",
+            "Jurisdiction Tier",
+            "Jurisdiction",
             "Buy Score",
+            "Δ Score",
+            "Δ Price (%)",
+            "Score Change",
             "Snowflake Score",
             "Opportunity Rating",
             "Target Upside (%)",
@@ -1999,6 +2152,27 @@ def render_analysis_results(
                             view_df = view_df[
                                 view_df["Business Model"].isin(selected_models)
                                 | (view_df["Business Model"] == "N/A")
+                            ]
+
+                if "Jurisdiction Tier" in success_df.columns:
+                    avail_jur = sorted(
+                        [
+                            j
+                            for j in success_df["Jurisdiction Tier"].unique()
+                            if j and j != "N/A"
+                        ]
+                    )
+                    if avail_jur:
+                        selected_jur = st.multiselect(
+                            "Jurisdiction tier:",
+                            options=avail_jur,
+                            default=avail_jur,
+                            help="Filter by mining operating jurisdiction risk tier",
+                        )
+                        if selected_jur:
+                            view_df = view_df[
+                                view_df["Jurisdiction Tier"].isin(selected_jur)
+                                | (view_df["Jurisdiction Tier"] == "N/A")
                             ]
 
         # ── Smart Buying Opportunities Filter ──
@@ -2580,6 +2754,22 @@ def render_charts_tab():
                 else:
                     st.info("Insufficient overlapping price history for selected peers.")
 
+    # Historical Buy Score trend from saved snapshots
+    score_hist_df = sm.get_symbol_score_history(
+        st.session_state.current_portfolio, yahoo_symbol
+    )
+    if len(score_hist_df) >= 2:
+        with st.container(border=True):
+            st.caption(
+                f"Historical Buy Score trend for **{yahoo_symbol}** ({len(score_hist_df)} snapshots)"
+            )
+            st.line_chart(
+                score_hist_df,
+                x="Timestamp",
+                y="Buy Score",
+                alt="Historical Buy Score trend",
+            )
+
 
 # ── Tab: AI Analyst ───────────────────────────────────────────────────────────
 
@@ -2640,7 +2830,9 @@ def render_ai_analyst_tab():
 
     suggestions = [
         "Summarize precious metals macro",
+        "What changed since last scan?",
         "Top catch-up setups lagging metal",
+        "Compare Tier 1 vs Tier 3 jurisdictions",
         "Check cash runway & dilution risks",
         "Which stocks have insider buying?",
         "Where should I deploy €1,000?",

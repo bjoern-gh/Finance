@@ -53,7 +53,12 @@ def test_local_portfolio_copilot_and_default_agent(monkeypatch):
                 "Yahoo Symbol": "WPM",
                 "Mining Lifecycle": "Royalty & Streaming",
                 "Commodity": "Gold",
+                "Jurisdiction": "Global / Multi",
+                "Jurisdiction Tier": "Tier 1 (Low Risk)",
                 "Buy Score": 84,
+                "Δ Score": 9,
+                "Δ Price (%)": 4.2,
+                "Score Change": "New Top Opp",
                 "Dilution Risk": "Low (Cash Flow +)",
                 "Metal Divergence": "Lagging Metal (Setup)",
                 "Metal Benchmark": "GC=F",
@@ -83,6 +88,13 @@ def test_local_portfolio_copilot_and_default_agent(monkeypatch):
 
     deploy_reply = agent.run("Where should I deploy €1000?", analysis_df=df)
     assert "€1,000.00" in deploy_reply
+
+    change_reply = agent.run("What changed since last scan?", analysis_df=df)
+    assert "Wheaton Precious Metals" in change_reply
+    assert "+9" in change_reply
+
+    jur_reply = agent.run("Compare Tier 1 vs Tier 3 jurisdictions", analysis_df=df)
+    assert "Tier 1" in jur_reply
 
     # Multi-turn generate_chat loop
     class _FakeChatClient:

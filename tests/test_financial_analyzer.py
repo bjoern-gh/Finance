@@ -1480,3 +1480,44 @@ def test_calculate_entry_timing_metrics():
     assert res["ATR (%)"] == 4.0
     assert res["vs SMA50 (%)"] == 5.3
     assert res["vs SMA200 (%)"] == 25.0
+
+
+def test_jurisdiction_duplicates_and_alerts():
+    from financial_analyzer import (
+        determine_jurisdiction_risk,
+        evaluate_alerts,
+        find_duplicate_holdings,
+    )
+
+    # Jurisdiction risk tiers
+    t1 = determine_jurisdiction_risk(
+        {"country": "Canada", "longBusinessSummary": "Operates gold mines in Ontario and Quebec."}
+    )
+    assert t1["Jurisdiction Tier"] == "Tier 1 (Low Risk)"
+
+    t3 = determine_jurisdiction_risk(
+        {"country": "Canada", "longBusinessSummary": "Gold exploration project located in Mali."}
+    )
+    assert t3["Jurisdiction Tier"] == "Tier 3 (Elevated)"
+
+    div = determine_jurisdiction_risk(
+        {"country": "Canada", "longBusinessSummary": "Holds a diverse portfolio of royalties globally."}
+    )
+    assert div["Jurisdiction Tier"] == "Diversified"
+
+    # Cross-listed duplicate detection
+    df = pd.DataFrame(
+        [
+            {"Yahoo Symbol": "RG3.MU", "Primary Symbol": "RGLD", "Company": "Royal Gold", "Buy Score": 80, "RSI": 45.0, "vs Metal 3M (%)": -9.0, "Metal Divergence": "Lagging Metal (Setup)", "Dilution Risk": "Low (Cash Flow +)", "Insider Signal": "Net Buying", "Status": "OK"},
+            {"Yahoo Symbol": "RGLD", "Primary Symbol": "RGLD", "Company": "Royal Gold", "Buy Score": 80, "RSI": 45.0, "vs Metal 3M (%)": -9.0, "Metal Divergence": "Lagging Metal (Setup)", "Dilution Risk": "Low (Cash Flow +)", "Insider Signal": "Net Buying", "Status": "OK"},
+            {"Yahoo Symbol": "BAD.V", "Primary Symbol": "BAD.V", "Company": "Bad Junior", "Buy Score": 82, "RSI": 25.0, "vs Metal 3M (%)": -15.0, "Metal Divergence": "Lagging (Dilution Risk)", "Dilution Risk": "High (< 12 mos)", "Insider Signal": "Neutral", "Status": "OK"},
+        ]
+    )
+    dupes = find_duplicate_holdings(df)
+    assert len(dupes) == 1
+    assert dupes[0]["primary_symbol"] == "RGLD"
+    assert set(dupes[0]["symbols"]) == {"RG3.MU", "RGLD"}
+
+    alerts = evaluate_alerts(df, rules={"min_buy_score": 75, "require_low_dilution": True})
+    assert all(a["Yahoo Symbol"] != "BAD.V" for a in alerts)
+    assert any("Lagging metal" in a["Reasons"] for a in alerts)

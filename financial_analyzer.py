@@ -324,6 +324,13 @@ PRIMARY_SYMBOL_MAP = {
     "SZ7.F": "USAS",
     "HCHDF": "HOC.L",
     "AEM": "AEM",
+    "PA2.F": "PAAS",
+    "EOAA.F": "EOAN.DE",
+    "DHL.F": "DHL.DE",
+    "DTE.F": "DTE.DE",
+    "LYIC.F": "LYC.AX",
+    "4BY1.F": "1211.HK",
+    "ZJS1.MU": "JKS",
 }
 
 
@@ -655,6 +662,11 @@ ROYALTY_STREAMING_REGISTRY = {
     # Orogen Royalties
     "OGN.V",
     "CVE:OGN",
+    # Additional cross-listed & junior royalty companies
+    "Y96.F",
+    "6PH.F",
+    "QS0.F",
+    "SUMMF",
 }
 
 ROYALTY_COMPANY_NAMES = [
@@ -673,11 +685,17 @@ ROYALTY_COMPANY_NAMES = [
     "freehold royalties",
     "lithium royalty",
     "ecora resources",
+    "ecora royalties",
     "deterra royalties",
     "emx royalty",
     "elemental altus",
+    "elemental royalty",
     "star royalties",
     "orogen royalties",
+    "nations royalty",
+    "versamet royalties",
+    "silver crown royalties",
+    "summit royalties",
 ]
 
 ROYALTY_KEYWORDS = [
@@ -1767,6 +1785,254 @@ def calculate_capital_allocation_plan(
     return plan_df, summary
 
 
+_TIER_1_JURISDICTIONS = {
+    "canada",
+    "ontario",
+    "quebec",
+    "british columbia",
+    "yukon",
+    "saskatchewan",
+    "manitoba",
+    "united states",
+    "nevada",
+    "alaska",
+    "arizona",
+    "idaho",
+    "utah",
+    "colorado",
+    "montana",
+    "australia",
+    "western australia",
+    "finland",
+    "sweden",
+    "norway",
+    "ireland",
+    "new zealand",
+}
+_TIER_2_JURISDICTIONS = {
+    "mexico",
+    "peru",
+    "chile",
+    "brazil",
+    "namibia",
+    "botswana",
+    "morocco",
+    "spain",
+    "portugal",
+    "serbia",
+    "greece",
+    "fiji",
+    "ecuador",
+    "colombia",
+    "argentina",
+    "guyana",
+    "suriname",
+    "nicaragua",
+}
+_TIER_3_JURISDICTIONS = {
+    "mali",
+    "burkina faso",
+    "niger",
+    "guinea",
+    "drc",
+    "congo",
+    "tanzania",
+    "zimbabwe",
+    "south africa",
+    "russia",
+    "belarus",
+    "venezuela",
+    "papua new guinea",
+    "mongolia",
+    "ghana",
+    "ivory coast",
+    "cote d'ivoire",
+    "côte d'ivoire",
+    "senegal",
+    "turkey",
+    "türkiye",
+    "kazakhstan",
+    "uzbekistan",
+    "kyrgyzstan",
+    "panama",
+    "guatemala",
+    "bolivia",
+}
+
+
+def determine_jurisdiction_risk(info: dict | None = None) -> dict[str, str]:
+    """
+    Estimate primary operating jurisdiction and mining risk tier from
+    company summary and country metadata (zero extra network calls).
+    """
+    if not isinstance(info, dict) or not info:
+        return {"Jurisdiction": "N/A", "Jurisdiction Tier": "N/A"}
+
+    summary = (info.get("longBusinessSummary") or "").lower()
+    country = (info.get("country") or "").strip()
+
+    # Check if diversified royalty/major operating across many regions
+    if any(
+        k in summary
+        for k in (
+            "globally",
+            "worldwide",
+            "diverse portfolio of",
+            "across the americas",
+            "multiple jurisdictions",
+        )
+    ):
+        return {
+            "Jurisdiction": "Global / Multi",
+            "Jurisdiction Tier": "Diversified",
+        }
+
+    def _find_matches(names: set[str]) -> list[str]:
+        found = []
+        for n in sorted(names):
+            if re.search(rf"\b{re.escape(n)}\b", summary):
+                found.append(n.title())
+        return found
+
+    t3 = _find_matches(_TIER_3_JURISDICTIONS)
+    t2 = _find_matches(_TIER_2_JURISDICTIONS)
+    t1 = _find_matches(_TIER_1_JURISDICTIONS)
+
+    # Prefer explicit summary operating mentions over HQ country (many juniors are HQ'd in Canada)
+    if t3 and not (t1 or t2):
+        return {
+            "Jurisdiction": ", ".join(t3[:2]),
+            "Jurisdiction Tier": "Tier 3 (Elevated)",
+        }
+    if t3 and (t1 or t2):
+        if len(t1) + len(t2) >= 2:
+            return {
+                "Jurisdiction": f"{', '.join((t1 + t2 + t3)[:2])}+",
+                "Jurisdiction Tier": "Diversified",
+            }
+        return {
+            "Jurisdiction": ", ".join(t3[:2]),
+            "Jurisdiction Tier": "Tier 3 (Elevated)",
+        }
+    if t2:
+        if len(t2) >= 2 or t1:
+            primary = ", ".join((t2 + t1)[:2])
+            return {
+                "Jurisdiction": primary,
+                "Jurisdiction Tier": "Tier 2 (Moderate)",
+            }
+        return {"Jurisdiction": t2[0], "Jurisdiction Tier": "Tier 2 (Moderate)"}
+    if t1:
+        return {
+            "Jurisdiction": ", ".join(t1[:2]),
+            "Jurisdiction Tier": "Tier 1 (Low Risk)",
+        }
+
+    if country:
+        c_low = country.lower()
+        if c_low in _TIER_1_JURISDICTIONS:
+            return {"Jurisdiction": country, "Jurisdiction Tier": "Tier 1 (Low Risk)"}
+        if c_low in _TIER_2_JURISDICTIONS:
+            return {"Jurisdiction": country, "Jurisdiction Tier": "Tier 2 (Moderate)"}
+        if c_low in _TIER_3_JURISDICTIONS:
+            return {"Jurisdiction": country, "Jurisdiction Tier": "Tier 3 (Elevated)"}
+        return {"Jurisdiction": country, "Jurisdiction Tier": "Unclassified"}
+
+    return {"Jurisdiction": "N/A", "Jurisdiction Tier": "N/A"}
+
+
+def find_duplicate_holdings(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """
+    Detect cross-listed duplicate tickers sharing the same resolved Primary Symbol
+    (e.g., RG3.MU and RGLD both resolving to RGLD).
+    """
+    if df is None or df.empty or "Yahoo Symbol" not in df.columns:
+        return []
+
+    groups: dict[str, list[str]] = {}
+    for _, row in df.iterrows():
+        sym = str(row.get("Yahoo Symbol", "")).strip()
+        if not sym:
+            continue
+        primary = str(row.get("Primary Symbol") or "").strip()
+        if not primary or primary == "N/A":
+            primary = PRIMARY_SYMBOL_MAP.get(sym, sym)
+        groups.setdefault(primary, []).append(sym)
+
+    duplicates: list[dict[str, Any]] = []
+    for primary, syms in sorted(groups.items()):
+        unique_syms = list(dict.fromkeys(syms))
+        if len(unique_syms) > 1:
+            duplicates.append({"primary_symbol": primary, "symbols": unique_syms})
+    return duplicates
+
+
+def evaluate_alerts(
+    df: pd.DataFrame, rules: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """
+    Evaluate configurable buying-opportunity alert rules against analyzed results.
+    """
+    if df is None or df.empty:
+        return []
+
+    cfg = {
+        "min_buy_score": 75,
+        "max_rsi": 35.0,
+        "max_vs_metal_3m": -8.0,
+        "require_low_dilution": True,
+        "alert_insider_buying": True,
+    }
+    if isinstance(rules, dict):
+        cfg.update(rules)
+
+    ok_df = df[df["Status"] == "OK"].copy() if "Status" in df.columns else df.copy()
+    alerts: list[dict[str, Any]] = []
+
+    for _, row in ok_df.iterrows():
+        sym = str(row.get("Yahoo Symbol", ""))
+        comp = str(row.get("Company", sym))
+        dil = str(row.get("Dilution Risk", ""))
+        if cfg["require_low_dilution"] and dil.startswith("High"):
+            continue
+
+        reasons: list[str] = []
+        score = pd.to_numeric(row.get("Buy Score"), errors="coerce")
+        if pd.notna(score) and float(score) >= float(cfg["min_buy_score"]):
+            reasons.append(f"Buy Score {int(score)} ≥ {int(cfg['min_buy_score'])}")
+
+        rsi = pd.to_numeric(row.get("RSI"), errors="coerce")
+        if pd.notna(rsi) and float(rsi) <= float(cfg["max_rsi"]):
+            reasons.append(f"Oversold RSI {float(rsi):.1f} ≤ {float(cfg['max_rsi']):.0f}")
+
+        vs_m = pd.to_numeric(row.get("vs Metal 3M (%)"), errors="coerce")
+        if (
+            pd.notna(vs_m)
+            and float(vs_m) <= float(cfg["max_vs_metal_3m"])
+            and str(row.get("Metal Divergence", "")) == "Lagging Metal (Setup)"
+        ):
+            reasons.append(f"Lagging metal {float(vs_m):+.1f}%")
+
+        if cfg["alert_insider_buying"] and str(row.get("Insider Signal", "")) in (
+            "Strong Buying",
+            "Net Buying",
+        ):
+            reasons.append(f"Insider: {row.get('Insider Signal')}")
+
+        if reasons:
+            alerts.append(
+                {
+                    "Yahoo Symbol": sym,
+                    "Company": comp,
+                    "Buy Score": int(score) if pd.notna(score) else None,
+                    "Reasons": " · ".join(reasons),
+                }
+            )
+
+    alerts.sort(key=lambda a: (a["Buy Score"] or 0), reverse=True)
+    return alerts
+
+
 def _get_optional_metrics(
     info: dict,
     include_dividend: bool | None = None,
@@ -1848,6 +2114,10 @@ def _get_optional_metrics(
     comm_info = determine_primary_commodity(info)
     result["Commodity"] = comm_info["Commodity"]
     result["Commodity Category"] = comm_info["Commodity Category"]
+
+    jur_info = determine_jurisdiction_risk(info)
+    result["Jurisdiction"] = jur_info["Jurisdiction"]
+    result["Jurisdiction Tier"] = jur_info["Jurisdiction Tier"]
 
     # Simply Wall St style Cash Runway & Dilution Risk
     runway_data = calculate_cash_runway(info)
@@ -2236,6 +2506,11 @@ def _calculate_buy_score(metrics: dict) -> tuple[int, str, list[str], list[str]]
     elif burn_trend == "Improving" and is_early_stage:
         strengths.append("Improving quarterly cash burn")
 
+    jur_tier = str(metrics.get("Jurisdiction Tier", ""))
+    if jur_tier == "Tier 3 (Elevated)":
+        jur_name = metrics.get("Jurisdiction", "Higher-Risk Region")
+        risks.append(f"Elevated jurisdiction risk ({jur_name})")
+
     # Overall Opportunity Rating
     if is_value_trap:
         rating = "Value Trap Risk"
@@ -2482,6 +2757,9 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
     _empty = {
         "Original Ticker": original_ticker,
         "Yahoo Symbol": yahoo_symbol,
+        "Primary Symbol": PRIMARY_SYMBOL_MAP.get(original_ticker)
+        or PRIMARY_SYMBOL_MAP.get(yahoo_symbol)
+        or yahoo_symbol,
         "Company": "N/A",
         "Price": pd.NA,
         "SMA200": pd.NA,
@@ -2514,6 +2792,8 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
         "Mining Lifecycle": "N/A",
         "Commodity": "N/A",
         "Commodity Category": "N/A",
+        "Jurisdiction": "N/A",
+        "Jurisdiction Tier": "N/A",
         "Total Cash": pd.NA,
         "Total Debt": pd.NA,
         "Net Cash": pd.NA,
@@ -2682,6 +2962,7 @@ def get_financial_metrics(ticker_tuple: tuple[str, str]) -> dict:
             result = {
                 "Original Ticker": original_ticker,
                 "Yahoo Symbol": yahoo_symbol,
+                "Primary Symbol": info.get("_primarySymbol") or yahoo_symbol,
                 "Company": company_name,
                 "Price": round(curr_p, 2) if not pd.isna(curr_p) else pd.NA,
                 "Currency": currency,

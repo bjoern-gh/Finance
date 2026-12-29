@@ -142,6 +142,55 @@ class LocalPortfolioCopilot:
         if ok_df.empty:
             return "No valid analyzed stocks found in the current portfolio."
 
+        if any(
+            k in q
+            for k in ("change", "since last", "delta", "mover", "history", "snapshot")
+        ):
+            if "Δ Score" in ok_df.columns:
+                movers = ok_df.copy()
+                movers["_ds"] = pd.to_numeric(movers["Δ Score"], errors="coerce")
+                movers = movers.dropna(subset=["_ds"]).sort_values(
+                    by="_ds", ascending=False
+                )
+                if not movers.empty:
+                    lines = ["**Changes Since Last Saved Snapshot:**"]
+                    for _, r in movers.head(6).iterrows():
+                        lines.append(
+                            f"- **{r['Company']}** (`{r['Yahoo Symbol']}`): "
+                            f"Score `{r['Buy Score']}/100` (`Δ {r['_ds']:+.0f}`) | "
+                            f"Δ Price `{r.get('Δ Price (%)', 'N/A')}%` | {r.get('Score Change', '')}"
+                        )
+                    return "\n".join(lines)
+            return "No prior snapshot comparison is available yet. Run analysis twice to track score changes."
+
+        if (
+            any(k in q for k in ("jurisdiction", "tier 1", "tier 3", "country"))
+            and "Jurisdiction Tier" in ok_df.columns
+        ):
+            t1 = ok_df[ok_df["Jurisdiction Tier"] == "Tier 1 (Low Risk)"].sort_values(
+                by="Buy Score", ascending=False
+            )
+            t3 = ok_df[ok_df["Jurisdiction Tier"] == "Tier 3 (Elevated)"]
+            lines = []
+            if not t1.empty:
+                lines.append("**Top Tier 1 (Low-Risk Jurisdiction) Plays:**")
+                for _, r in t1.head(6).iterrows():
+                    lines.append(
+                        f"- **{r['Company']}** (`{r['Yahoo Symbol']}`): "
+                        f"Score `{r.get('Buy Score')}/100` | {r.get('Jurisdiction', '')}"
+                    )
+            if not t3.empty:
+                lines.append("\n**Tier 3 (Elevated Risk) Flags:**")
+                for _, r in t3.head(6).iterrows():
+                    lines.append(
+                        f"- **{r['Company']}** (`{r['Yahoo Symbol']}`): {r.get('Jurisdiction', '')}"
+                    )
+            return (
+                "\n".join(lines)
+                if lines
+                else "No jurisdiction tier classifications available."
+            )
+
         if any(k in q for k in ("deploy", "allocat", "invest", "€", "eur", "budget")):
             m = re.search(r"(\d[\d,\.]*)", q.replace(",", ""))
             amt = float(m.group(1)) if m else 1000.0

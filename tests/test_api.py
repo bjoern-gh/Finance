@@ -8,6 +8,9 @@ import pytest
 from api import (
     analyze_financial_data,
     get_macro_pulse,
+    get_portfolio_alerts,
+    get_portfolio_snapshots,
+    health_check,
     read_root,
     screen_opportunities,
     search_tickers,
@@ -119,3 +122,43 @@ async def test_screen_opportunities_endpoint():
         )
         assert res["count"] == 1
         assert res["opportunities"][0]["Yahoo Symbol"] == "WPM"
+
+
+@pytest.mark.anyio
+async def test_health_snapshots_and_alerts_endpoints():
+    health = await health_check()
+    assert health["status"] == "ok"
+    assert health["version"] == "1.11.0"
+
+    with patch("api.sm.load_snapshots", return_value=[{"timestamp": "2026-12-01", "rows": []}]):
+        snaps = await get_portfolio_snapshots("Metals")
+        assert snaps["count"] == 1
+
+    mock_df = pd.DataFrame(
+        [
+            {
+                "Yahoo Symbol": "WPM",
+                "Company": "Wheaton",
+                "Buy Score": 82,
+                "RSI": 30.0,
+                "vs Metal 3M (%)": -9.0,
+                "Metal Divergence": "Lagging Metal (Setup)",
+                "Dilution Risk": "Low (Cash Flow +)",
+                "Insider Signal": "Net Buying",
+                "Status": "OK",
+            }
+        ]
+    )
+    with (
+        patch("api.pm.load_portfolio", return_value={"tickers": [{"original": "WPM", "yahoo": "WPM"}]}),
+        patch("api.analyze_tickers", return_value=mock_df),
+    ):
+        res = await get_portfolio_alerts(
+            "Metals",
+            min_buy_score=75,
+            max_rsi=35.0,
+            max_vs_metal_3m=-8.0,
+            require_low_dilution=True,
+        )
+        assert res["count"] == 1
+        assert res["alerts"][0]["Yahoo Symbol"] == "WPM"

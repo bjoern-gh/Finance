@@ -5,8 +5,10 @@ import pandas as pd
 from fastapi import FastAPI, Query
 
 import portfolio_manager as pm
+import snapshot_manager as sm
 from financial_analyzer import (
     analyze_tickers,
+    evaluate_alerts,
     get_precious_metals_macro,
     parse_and_convert_tickers,
     search_company,
@@ -15,7 +17,7 @@ from financial_analyzer import (
 app = FastAPI(
     title="Financial Analyzer API",
     description="API for analyzing financial tickers using Yahoo Finance data.",
-    version="2.0.0",
+    version="1.11.0",
 )
 
 logger = logging.getLogger(__name__)
@@ -142,3 +144,46 @@ async def screen_opportunities(
         "count": len(sub),
         "opportunities": sub.to_dict(orient="records"),
     }
+
+
+@app.get("/health", response_model=dict)
+async def health_check():
+    """Lightweight health check endpoint for container monitoring."""
+    return {"status": "ok", "version": "1.11.0"}
+
+
+@app.get("/snapshots/{portfolio}", response_model=dict)
+async def get_portfolio_snapshots(portfolio: str):
+    """Return historical Buy Score & Price snapshots stored for a portfolio."""
+    snaps = sm.load_snapshots(portfolio)
+    return {"portfolio": portfolio, "count": len(snaps), "snapshots": snaps}
+
+
+@app.get("/alerts/{portfolio}", response_model=dict)
+async def get_portfolio_alerts(
+    portfolio: str,
+    min_buy_score: int = Query(75, ge=0, le=100),
+    max_rsi: float = Query(35.0, ge=0.0, le=100.0),
+    max_vs_metal_3m: float = Query(-8.0),
+    require_low_dilution: bool = Query(True),
+):
+    """Evaluate buying-opportunity alert rules against a portfolio's live data."""
+    p_data = pm.load_portfolio(portfolio)
+    ticker_tuples = [
+        (t.get("original", t.get("yahoo")), t.get("yahoo"))
+        for t in p_data.get("tickers", [])
+    ]
+    if not ticker_tuples:
+        return {"portfolio": portfolio, "count": 0, "alerts": []}
+
+    df = analyze_tickers(ticker_tuples)
+    alerts = evaluate_alerts(
+        df,
+        rules={
+            "min_buy_score": min_buy_score,
+            "max_rsi": max_rsi,
+            "max_vs_metal_3m": max_vs_metal_3m,
+            "require_low_dilution": require_low_dilution,
+        },
+    )
+    return {"portfolio": portfolio, "count": len(alerts), "alerts": alerts}

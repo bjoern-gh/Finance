@@ -344,8 +344,25 @@ def test_opportunity_scatter_and_peer_comparison_charts(monkeypatch):
     assert peer_fig is not None
     assert len(peer_fig.data) == 3
 
-    cfg_df = pd.DataFrame({"ATR (%)": [4.2], "vs SMA50 (%)": [-2.5], "vs SMA200 (%)": [8.1]})
+    cfg_df = pd.DataFrame(
+        {
+            "ATR (%)": [4.2],
+            "vs SMA50 (%)": [-2.5],
+            "vs SMA200 (%)": [8.1],
+            "Δ Score": [6],
+            "Δ Price (%)": [4.2],
+            "Δ RSI": [2.1],
+            "Jurisdiction Tier": ["Tier 1 (Low Risk)"],
+            "Jurisdiction": ["Canada"],
+            "Score Change": ["Up +6"],
+            "Primary Symbol": ["RGLD"],
+        }
+    )
     cfg = get_column_config(cfg_df)
     assert cfg["ATR (%)"]["type_config"]["format"] == "%.1f%%"
     assert cfg["vs SMA50 (%)"]["type_config"]["format"] == "%.1f%%"
     assert cfg["vs SMA200 (%)"]["type_config"]["format"] == "%.1f%%"
+    assert cfg["Δ Score"]["type_config"]["format"] == "%+.0f"
+    assert cfg["Δ Price (%)"]["type_config"]["format"] == "%+.1f%%"
+    assert cfg["Jurisdiction Tier"]["type_config"]["type"] == "text"
+    assert cfg["Score Change"]["type_config"]["type"] == "text"
