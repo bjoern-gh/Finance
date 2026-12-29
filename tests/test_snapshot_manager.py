@@ -123,3 +123,7 @@ def test_compute_snapshot_deltas():
 
     new_row = out[out["Yahoo Symbol"] == "NEW.TO"].iloc[0]
     assert new_row["Score Change"] == "New"
+
+    loaded_df = sm.snapshot_to_dataframe(prev)
+    assert len(loaded_df) == 2
+    assert (loaded_df["Status"] == "OK").all()

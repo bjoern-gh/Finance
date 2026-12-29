@@ -14,11 +14,12 @@ from financial_analyzer import (
     parse_and_convert_tickers,
     search_company,
 )
+from version import APP_VERSION
 
 app = FastAPI(
     title="Financial Analyzer API",
     description="API for analyzing financial tickers using Yahoo Finance data.",
-    version="1.12.0",
+    version=APP_VERSION,
 )
 
 logger = logging.getLogger(__name__)
@@ -150,7 +151,7 @@ async def screen_opportunities(
 @app.get("/health", response_model=dict)
 async def health_check():
     """Lightweight health check endpoint for container monitoring."""
-    return {"status": "ok", "version": "1.12.0"}
+    return {"status": "ok", "version": APP_VERSION}
 
 
 @app.get("/catalysts/{yahoo_symbol}", response_model=dict)

@@ -272,3 +272,13 @@ def get_symbol_score_history(
     if not records:
         return pd.DataFrame()
     return pd.DataFrame(records)
+
+
+def snapshot_to_dataframe(snapshot: dict[str, Any] | None) -> pd.DataFrame:
+    """Convert a saved snapshot dictionary into an analysis-compatible DataFrame."""
+    if not snapshot or not snapshot.get("rows"):
+        return pd.DataFrame()
+    df = pd.DataFrame(snapshot["rows"])
+    if "Status" not in df.columns:
+        df["Status"] = "OK"
+    return df

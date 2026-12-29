@@ -35,6 +35,7 @@ from financial_analyzer import (
     annotate_buy_targets,
     calculate_capital_allocation_plan,
     calculate_correlation_matrix,
+    calculate_portfolio_risk_metrics,
     evaluate_alerts,
     find_duplicate_holdings,
     format_large_number,
@@ -47,6 +48,7 @@ from financial_analyzer import (
 from financial_analyzer import (
     search_company as search_company_backend,
 )
+from version import APP_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -1926,6 +1928,54 @@ def render_macro_pulse():
             else:
                 col.metric(b.get("name", sym), "N/A", border=True, height="stretch")
 
+        # Row 3: Miner Margin & Macro Rotation Ratios (Gold/Oil, Gold/S&P, 10Y Yield, TIPS)
+        macro_cols = st.columns(4)
+        go_ratio = ratios.get("gold_oil_ratio")
+        macro_cols[0].metric(
+            "Gold / Oil ratio",
+            f"{go_ratio:.1f}x" if go_ratio is not None else "N/A",
+            delta="AISC margin tailwind" if go_ratio and go_ratio >= 30 else None,
+            delta_color="off",
+            border=True,
+            height="stretch",
+        )
+        gsp_ratio = ratios.get("gold_sp500_ratio")
+        macro_cols[1].metric(
+            "Gold / S&P 500",
+            f"{gsp_ratio:.3f}" if gsp_ratio is not None else "N/A",
+            border=True,
+            height="stretch",
+        )
+        tnx = by_sym.get("^TNX", {})
+        if tnx.get("status") == "OK" and tnx.get("price") is not None:
+            tnx_1m = tnx.get("chg_1m_pct")
+            macro_cols[2].metric(
+                "US 10Y yield",
+                f"{tnx['price']:.2f}%",
+                delta=f"{tnx_1m:+.1f}% (1M)" if tnx_1m is not None else None,
+                delta_color="inverse",
+                chart_data=tnx.get("sparkline") or None,
+                chart_type="line",
+                border=True,
+                height="stretch",
+            )
+        else:
+            macro_cols[2].metric("US 10Y yield", "N/A", border=True, height="stretch")
+        tip = by_sym.get("TIP", {})
+        if tip.get("status") == "OK" and tip.get("price") is not None:
+            tip_1m = tip.get("chg_1m_pct")
+            macro_cols[3].metric(
+                "TIPS bond ETF",
+                f"${tip['price']:,.2f}",
+                delta=f"{tip_1m:+.1f}% (1M)" if tip_1m is not None else None,
+                chart_data=tip.get("sparkline") or None,
+                chart_type="line",
+                border=True,
+                height="stretch",
+            )
+        else:
+            macro_cols[3].metric("TIPS bond ETF", "N/A", border=True, height="stretch")
+
         if signals:
             st.info(
                 " · ".join(signals),
@@ -1965,15 +2015,41 @@ def render_analysis_tab():
         st.session_state.analysis_results = enriched_df
         st.session_state.snapshot_summary = snap_summary
         st.session_state.last_analyzed_portfolio = portfolio_name
+        st.session_state.loaded_from_snapshot_ts = None
 
     df = st.session_state.analysis_results
-    if df is None or df.empty:
-        return
-
-    # Clear cache if portfolio changed
-    if st.session_state.last_analyzed_portfolio != portfolio_name:
+    if df is not None and st.session_state.last_analyzed_portfolio != portfolio_name:
         st.session_state.analysis_results = None
-        return
+        st.session_state.snapshot_summary = None
+        st.session_state.loaded_from_snapshot_ts = None
+        df = None
+
+    # Auto-load the latest saved snapshot for instant startup UX
+    if df is None or df.empty:
+        saved_snaps = sm.load_snapshots(portfolio_name)
+        if saved_snaps:
+            latest_snap = saved_snaps[-1]
+            snap_df = sm.snapshot_to_dataframe(latest_snap)
+            if not snap_df.empty:
+                snap_df = annotate_buy_targets(snap_df, tickers)
+                prev_snap = saved_snaps[-2] if len(saved_snaps) >= 2 else None
+                enriched_df, snap_summary = sm.compute_snapshot_deltas(
+                    snap_df, prev_snap
+                )
+                st.session_state.analysis_results = enriched_df
+                st.session_state.snapshot_summary = snap_summary
+                st.session_state.last_analyzed_portfolio = portfolio_name
+                st.session_state.loaded_from_snapshot_ts = latest_snap.get("timestamp")
+                df = enriched_df
+        if df is None or df.empty:
+            return
+
+    loaded_ts = st.session_state.get("loaded_from_snapshot_ts")
+    if loaded_ts:
+        st.caption(
+            f":material/history: Showing last saved snapshot (`{loaded_ts}`). "
+            "Click **Run Analysis** above to fetch fresh live prices."
+        )
 
     success_df = df[df["Status"] == "OK"].copy()
     failed_df = df[df["Status"] != "OK"].copy()
@@ -2028,38 +2104,56 @@ def render_analysis_results(
                     icon=":material/history:",
                 )
 
-        # ── Configurable in-app alert banner ──
+        # ── Configurable in-app alert banner (persisted per portfolio) ──
+        saved_rules = pm.get_alert_rules(portfolio_name)
         with st.expander(
-            ":material/notifications_active: Smart buying alerts (customize thresholds)",
+            ":material/notifications_active: Smart buying alerts (customize & save thresholds)",
             expanded=False,
         ):
             ac1, ac2, ac3, ac4 = st.columns(4)
             alert_min_score = ac1.number_input(
-                "Min Buy Score", min_value=0, max_value=100, value=75, step=5,
+                "Min Buy Score",
+                min_value=0,
+                max_value=100,
+                value=int(saved_rules.get("min_buy_score", 75)),
+                step=5,
                 key=f"alert_score_{portfolio_name}",
             )
             alert_max_rsi = ac2.number_input(
-                "Max Oversold RSI", min_value=10.0, max_value=60.0, value=35.0, step=5.0,
+                "Max Oversold RSI",
+                min_value=10.0,
+                max_value=60.0,
+                value=float(saved_rules.get("max_rsi", 35.0)),
+                step=5.0,
                 key=f"alert_rsi_{portfolio_name}",
             )
             alert_lag = ac3.number_input(
-                "Max vs Metal 3M (%)", min_value=-50.0, max_value=0.0, value=-8.0, step=1.0,
+                "Max vs Metal 3M (%)",
+                min_value=-50.0,
+                max_value=0.0,
+                value=float(saved_rules.get("max_vs_metal_3m", -8.0)),
+                step=1.0,
                 key=f"alert_lag_{portfolio_name}",
             )
             alert_safe_only = ac4.toggle(
-                "Exclude High Dilution", value=True,
+                "Exclude High Dilution",
+                value=bool(saved_rules.get("require_low_dilution", True)),
                 key=f"alert_safe_{portfolio_name}",
             )
-            triggered = evaluate_alerts(
-                success_df,
-                rules={
-                    "min_buy_score": alert_min_score,
-                    "max_rsi": alert_max_rsi,
-                    "max_vs_metal_3m": alert_lag,
-                    "require_low_dilution": alert_safe_only,
-                    "alert_insider_buying": True,
-                },
-            )
+            active_rules = {
+                "min_buy_score": int(alert_min_score),
+                "max_rsi": float(alert_max_rsi),
+                "max_vs_metal_3m": float(alert_lag),
+                "require_low_dilution": bool(alert_safe_only),
+                "alert_insider_buying": True,
+            }
+            if st.button(
+                ":material/save: Save alert rules",
+                key=f"save_alert_rules_{portfolio_name}",
+            ):
+                pm.save_alert_rules(portfolio_name, active_rules)
+                st.success("Alert thresholds saved for this portfolio.")
+            triggered = evaluate_alerts(success_df, rules=active_rules)
             if triggered:
                 st.success(f"{len(triggered)} alert(s) triggered!")
                 st.dataframe(pd.DataFrame(triggered), width="stretch", hide_index=True)
@@ -2530,43 +2624,60 @@ def render_analysis_results(
             ].empty
         ):
             with st.expander(
-                ":material/pie_chart: Resource portfolio exposure (Lassonde stage & commodity mix)",
+                ":material/pie_chart: Resource portfolio exposure & risk (Lassonde stage & commodity mix)",
                 expanded=False,
             ):
+                portfolio_tickers_exp = pm.load_portfolio(portfolio_name).get(
+                    "tickers", []
+                )
+                risk_stats = calculate_portfolio_risk_metrics(
+                    view_df, portfolio_tickers_exp
+                )
+                mode_lbl = (
+                    "EUR value-weighted"
+                    if risk_stats["weighted"]
+                    else "Ticker-count equal weight (add shares in Build portfolio for EUR weighting)"
+                )
+                st.caption(f"Exposure basis: **{mode_lbl}**")
+                rk1, rk2, rk3 = st.columns(3)
+                rk1.metric(
+                    "Blended metal beta (90d)",
+                    f"{risk_stats['blended_metal_beta']:.2f}"
+                    if risk_stats["blended_metal_beta"] is not None
+                    else "N/A",
+                )
+                rk2.metric(
+                    "Avg / weighted ATR (%)",
+                    f"{risk_stats['weighted_atr_pct']:.1f}%"
+                    if risk_stats["weighted_atr_pct"] is not None
+                    else "N/A",
+                )
+                rk3.metric(
+                    "Tracked EUR value",
+                    f"€{risk_stats['total_value_eur']:,.2f}"
+                    if risk_stats["weighted"]
+                    else "Watchlist only",
+                )
                 exp1, exp2 = st.columns(2)
-                lc_counts = (
-                    view_df[~view_df["Mining Lifecycle"].isin(["N/A", "Non-Mining"])][
-                        "Mining Lifecycle"
-                    ]
-                    .value_counts()
-                    .rename_axis("Stage")
-                    .reset_index(name="Count")
-                )
-                comm_counts = (
-                    view_df[~view_df["Commodity"].isin(["N/A", "Non-Resource"])][
-                        "Commodity"
-                    ]
-                    .value_counts()
-                    .rename_axis("Commodity")
-                    .reset_index(name="Count")
-                )
+                lc_df = risk_stats["lifecycle_exposure"]
+                comm_df = risk_stats["commodity_exposure"]
                 with exp1:
                     st.caption("Lassonde curve stages")
-                    if not lc_counts.empty:
+                    if not lc_df.empty:
                         st.bar_chart(
-                            lc_counts,
-                            x="Stage",
-                            y="Count",
+                            lc_df,
+                            x="Mining Lifecycle",
+                            y="Value",
                             horizontal=True,
                             alt="Mining lifecycle stage distribution",
                         )
                 with exp2:
                     st.caption("Primary commodity exposure")
-                    if not comm_counts.empty:
+                    if not comm_df.empty:
                         st.bar_chart(
-                            comm_counts,
+                            comm_df,
                             x="Commodity",
-                            y="Count",
+                            y="Value",
                             horizontal=True,
                             alt="Commodity exposure distribution",
                         )
@@ -2680,6 +2791,30 @@ def render_analysis_results(
                 width="stretch",
                 hide_index=True,
             )
+            if st.button(
+                ":material/refresh: Retry failed tickers only",
+                key=f"retry_failed_{portfolio_name}",
+            ):
+                retry_tuples = [
+                    (r["Original Ticker"], r["Yahoo Symbol"])
+                    for _, r in failed_df.iterrows()
+                ]
+                with st.spinner(f"Retrying {len(retry_tuples)} failed ticker(s)..."):
+                    retry_df = analyze_tickers(retry_tuples)
+                if not retry_df.empty:
+                    existing_all = st.session_state.analysis_results
+                    if existing_all is not None and not existing_all.empty:
+                        retry_syms = set(retry_df["Yahoo Symbol"])
+                        kept = existing_all[
+                            ~existing_all["Yahoo Symbol"].isin(retry_syms)
+                        ]
+                        merged = pd.concat([kept, retry_df], ignore_index=True)
+                        merged = annotate_buy_targets(
+                            merged, pm.load_portfolio(portfolio_name).get("tickers", [])
+                        )
+                        st.session_state.analysis_results = merged
+                        sm.save_snapshot(portfolio_name, merged)
+                    st.rerun()
 
 
 # ── Tab: Charts ───────────────────────────────────────────────────────────────
@@ -3019,7 +3154,7 @@ def main():
     render_sidebar()
 
     st.title(":material/trending_up: Financial Analysis")
-    st.caption("Powered by Yahoo Finance · yfinance · Streamlit")
+    st.caption(f"Powered by Yahoo Finance · yfinance · Streamlit · v{APP_VERSION}")
 
     tab1, tab2, tab3, tab4 = st.tabs(
         [

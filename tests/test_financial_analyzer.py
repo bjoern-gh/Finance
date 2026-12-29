@@ -1271,6 +1271,10 @@ def test_get_precious_metals_macro():
         "GDXJ": _make_hist(42.0, 48.0, last_month_mult=1.00),
         "SIL": _make_hist(30.0, 34.0, last_month_mult=0.98),  # Lags Silver 1M
         "DX-Y.NYB": _make_hist(104.0, 102.0),
+        "CL=F": _make_hist(75.0, 70.0),  # Gold/Oil > 35 (AISC margin tailwind)
+        "^TNX": _make_hist(4.5, 4.1, last_month_mult=0.92),  # Falling 10Y yield
+        "TIP": _make_hist(106.0, 109.0),
+        "^GSPC": _make_hist(5200.0, 5800.0),
     }
 
     with (
@@ -1285,7 +1289,11 @@ def test_get_precious_metals_macro():
     assert macro["ratios"]["gsr_signal"] == "Silver Cheap (>80)"
     assert macro["ratios"]["gdx_gold_1m_spread"] <= -3.0
     assert macro["ratios"]["sil_silver_1m_spread"] <= -3.0
+    assert macro["ratios"]["gold_oil_ratio"] >= 30.0
+    assert "gold_sp500_ratio" in macro["ratios"]
+    assert macro["ratios"]["tnx_1m_chg_pct"] < -5.0
     assert any("Gold/Silver Ratio" in s for s in macro["signals"])
+    assert any("Gold/Oil Ratio" in s for s in macro["signals"])
     assert any("GDX" in s for s in macro["signals"])
 
 
@@ -1586,3 +1594,45 @@ def test_catalysts_correlation_and_buy_targets():
         assert len(cats["news"]) == 1
         assert "Dilution / Financing" in cats["news"][0]["tags"]
         assert cats["calendar"]["Earnings Date"] == "2027-02-15"
+
+
+def test_calculate_portfolio_risk_metrics():
+    from financial_analyzer import calculate_portfolio_risk_metrics
+
+    df = pd.DataFrame(
+        [
+            {
+                "Yahoo Symbol": "WPM",
+                "Mining Lifecycle": "Royalty & Streaming",
+                "Commodity": "Gold",
+                "Currency": "EUR",
+                "Price": 50.0,
+                "Price (EUR)": pd.NA,
+                "Metal Beta (90d)": 1.0,
+                "ATR (%)": 2.0,
+                "Status": "OK",
+            },
+            {
+                "Yahoo Symbol": "AG",
+                "Mining Lifecycle": "Producer",
+                "Commodity": "Silver",
+                "Currency": "EUR",
+                "Price": 10.0,
+                "Price (EUR)": pd.NA,
+                "Metal Beta (90d)": 2.0,
+                "ATR (%)": 6.0,
+                "Status": "OK",
+            },
+        ]
+    )
+    tickers = [
+        {"yahoo": "WPM", "shares": 10.0},  # 500 EUR
+        {"yahoo": "AG", "shares": 50.0},   # 500 EUR
+    ]
+    res = calculate_portfolio_risk_metrics(df, tickers)
+    assert res["weighted"] is True
+    assert res["total_value_eur"] == 1000.0
+    assert res["blended_metal_beta"] == 1.5
+    assert res["weighted_atr_pct"] == 4.0
+    assert len(res["lifecycle_exposure"]) == 2
+    assert len(res["commodity_exposure"]) == 2

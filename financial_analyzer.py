@@ -1083,6 +1083,30 @@ PRECIOUS_METALS_BENCHMARKS = [
         "unit": "pts",
         "category": "Macro",
     },
+    {
+        "symbol": "CL=F",
+        "name": "WTI Crude Oil",
+        "unit": "USD/bbl",
+        "category": "Macro",
+    },
+    {
+        "symbol": "^TNX",
+        "name": "US 10Y Yield",
+        "unit": "%",
+        "category": "Macro",
+    },
+    {
+        "symbol": "TIP",
+        "name": "TIPS Bond ETF",
+        "unit": "USD",
+        "category": "Macro",
+    },
+    {
+        "symbol": "^GSPC",
+        "name": "S&P 500",
+        "unit": "pts",
+        "category": "Macro",
+    },
 ]
 
 COMMODITY_BENCHMARK_MAP = {
@@ -1277,6 +1301,36 @@ def get_precious_metals_macro(period: str = "1y") -> dict[str, Any]:
         signals.append(f"Gold trend is {gold['trend']} above 200-day SMA")
     if silver.get("trend") in ("STRONG BUY", "BULLISH"):
         signals.append(f"Silver trend is {silver['trend']} above 200-day SMA")
+
+    # Miner margin & macro rotation ratios (Gold/Oil, Gold/S&P 500, 10Y Yield, TIPS)
+    oil = by_sym.get("CL=F", {})
+    sp500 = by_sym.get("^GSPC", {})
+    tnx = by_sym.get("^TNX", {})
+    tip = by_sym.get("TIP", {})
+
+    oil_p = oil.get("price")
+    if gold_p and oil_p and oil_p > 0:
+        go_ratio = round(gold_p / oil_p, 1)
+        ratios["gold_oil_ratio"] = go_ratio
+        if go_ratio >= 30.0:
+            signals.append(
+                f"Gold/Oil Ratio at {go_ratio:.1f}x (≥30): strong AISC margin tailwind for miners"
+            )
+
+    sp_p = sp500.get("price")
+    if gold_p and sp_p and sp_p > 0:
+        ratios["gold_sp500_ratio"] = round(gold_p / sp_p, 3)
+
+    if tnx.get("chg_1m_pct") is not None:
+        ratios["tnx_yield"] = tnx.get("price")
+        ratios["tnx_1m_chg_pct"] = tnx.get("chg_1m_pct")
+        if tnx["chg_1m_pct"] <= -5.0:
+            signals.append(
+                f"US 10Y Yield falling ({tnx['chg_1m_pct']:+.1f}% 1M): supportive for gold & miners"
+            )
+
+    if tip.get("chg_1m_pct") is not None:
+        ratios["tip_1m_chg_pct"] = tip.get("chg_1m_pct")
 
     return {
         "benchmarks": benchmarks,
@@ -2246,6 +2300,106 @@ def annotate_buy_targets(
     out["In Buy Zone"] = in_zone
     out["Notes"] = notes
     return out
+
+
+def calculate_portfolio_risk_metrics(
+    analysis_df: pd.DataFrame, portfolio_tickers: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """
+    Compute value-weighted exposure (by EUR invested when holdings exist,
+    falling back to equal ticker counts), blended Metal Beta, and weighted ATR (%).
+    """
+    if analysis_df is None or analysis_df.empty:
+        return {
+            "weighted": False,
+            "total_value_eur": 0.0,
+            "blended_metal_beta": None,
+            "weighted_atr_pct": None,
+            "lifecycle_exposure": pd.DataFrame(),
+            "commodity_exposure": pd.DataFrame(),
+        }
+
+    ok_df = (
+        analysis_df[analysis_df["Status"] == "OK"].copy()
+        if "Status" in analysis_df.columns
+        else analysis_df.copy()
+    )
+    holdings_map = {
+        t.get("yahoo"): float(t.get("shares") or 0.0)
+        for t in (portfolio_tickers or [])
+        if t.get("yahoo")
+    }
+
+    vals: list[float] = []
+    for _, r in ok_df.iterrows():
+        sym = str(r.get("Yahoo Symbol", ""))
+        sh = holdings_map.get(sym, 0.0)
+        curr = str(r.get("Currency", ""))
+        p_local = pd.to_numeric(r.get("Price"), errors="coerce")
+        p_eur_col = pd.to_numeric(r.get("Price (EUR)"), errors="coerce")
+        if curr == "EUR" and pd.notna(p_local):
+            p_eur = float(p_local)
+        elif pd.notna(p_eur_col):
+            p_eur = float(p_eur_col)
+        else:
+            p_eur = 0.0
+        vals.append(sh * p_eur if sh > 0 and p_eur > 0 else 0.0)
+
+    ok_df["_val_eur"] = vals
+    total_val = float(sum(vals))
+    is_weighted = total_val > 0
+
+    def _group_exposure(col: str, exclude: tuple[str, ...]) -> pd.DataFrame:
+        if col not in ok_df.columns:
+            return pd.DataFrame()
+        sub = ok_df[~ok_df[col].isin(exclude)].copy()
+        if sub.empty:
+            return pd.DataFrame()
+        if is_weighted:
+            grp = (
+                sub.groupby(col)["_val_eur"]
+                .sum()
+                .reset_index(name="Value")
+                .sort_values("Value", ascending=False)
+            )
+            return grp[grp["Value"] > 0]
+        return (
+            sub[col]
+            .value_counts()
+            .rename_axis(col)
+            .reset_index(name="Value")
+        )
+
+    blended_beta = None
+    if "Metal Beta (90d)" in ok_df.columns:
+        b_vals = pd.to_numeric(ok_df["Metal Beta (90d)"], errors="coerce")
+        valid = b_vals.notna()
+        if valid.any():
+            if is_weighted and ok_df.loc[valid, "_val_eur"].sum() > 0:
+                w = ok_df.loc[valid, "_val_eur"]
+                blended_beta = round(float((b_vals[valid] * w).sum() / w.sum()), 2)
+            else:
+                blended_beta = round(float(b_vals[valid].mean()), 2)
+
+    weighted_atr = None
+    if "ATR (%)" in ok_df.columns:
+        a_vals = pd.to_numeric(ok_df["ATR (%)"], errors="coerce")
+        valid_a = a_vals.notna()
+        if valid_a.any():
+            if is_weighted and ok_df.loc[valid_a, "_val_eur"].sum() > 0:
+                w = ok_df.loc[valid_a, "_val_eur"]
+                weighted_atr = round(float((a_vals[valid_a] * w).sum() / w.sum()), 1)
+            else:
+                weighted_atr = round(float(a_vals[valid_a].mean()), 1)
+
+    return {
+        "weighted": is_weighted,
+        "total_value_eur": round(total_val, 2),
+        "blended_metal_beta": blended_beta,
+        "weighted_atr_pct": weighted_atr,
+        "lifecycle_exposure": _group_exposure("Mining Lifecycle", ("N/A", "Non-Mining")),
+        "commodity_exposure": _group_exposure("Commodity", ("N/A", "Non-Resource")),
+    }
 
 
 def _get_optional_metrics(

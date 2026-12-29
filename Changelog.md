@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.13.0] - 2026-12-29
+
+### Added
+- **Cross-Asset Macro Ratios (`financial_analyzer.py`, `streamlit_app.py`)**:
+  - Extended `PRECIOUS_METALS_BENCHMARKS` and `get_precious_metals_macro()` with WTI Crude Oil (`CL=F`), US 10Y Treasury Yield (`^TNX`), TIPS Bond ETF (`TIP`), and S&P 500 (`^GSPC`).
+  - Added Gold/Oil ratio (with AISC margin tailwind signal at `>= 30.0`), Gold/S&P 500 ratio, US 10Y Yield 1M change (falling yield signal at `<= -5.0%`), and TIPS 1M change as Row 3 of the Macro Pulse banner.
+- **Auto-Load Latest Snapshot & Retry Failed Tickers**:
+  - Added `snapshot_to_dataframe()` in `snapshot_manager.py` and updated `render_analysis_tab()` to automatically load the most recent saved snapshot on startup (with buy-target annotations and deltas vs. the prior scan).
+  - Added a **`Retry failed tickers only`** button inside the `tickers with errors` expander to re-fetch only failed rows, merge them back into the active results, and save an updated snapshot.
+- **Value-Weighted Portfolio Exposure & Risk Metrics (`calculate_portfolio_risk_metrics`)**:
+  - Upgraded the Resource Portfolio Exposure expander to weight Lassonde stage and commodity exposure by EUR holding value when positions are tracked (falling back to equal ticker count otherwise) and display blended 90d metal beta, weighted ATR %, and tracked EUR value.
+- **Persistent Per-Portfolio Smart Alert Thresholds**:
+  - Extended `portfolio_manager.py` with `get_alert_rules()` and `save_alert_rules()` (preserving `alert_rules` in `save_portfolio()`) and wired the Smart Buying Alerts expander to load and persist thresholds per portfolio.
+- **Single-Source-of-Truth Versioning & CI Workflow**:
+  - Added `version.py` reading `project.version` from `pyproject.toml` via stdlib `tomllib`, wired into `api.py` (`FastAPI(version=APP_VERSION)` and `/health`) and the `streamlit_app.py` caption (`· v{APP_VERSION}`).
+  - Added `.github/workflows/ci.yml` running `ruff check .` and `pytest -q` across Python `3.11`, `3.12`, and `3.13`.
+
+---
+
 ## [1.12.0] - 2026-12-29
 
 ### Added

@@ -142,3 +142,25 @@ def test_update_ticker_holdings_and_bulk_update(temp_portfolios_dir):
     assert nem["target_weight"] == 60.0
     assert nem["buy_target"] == 39.0
     assert nem["notes"] == "Add on dip"
+
+
+def test_alert_rules_persistence(temp_portfolios_dir):
+    pm.save_portfolio("Metals", [{"original": "WPM", "yahoo": "WPM", "display_name": "Wheaton"}])
+    defaults = pm.get_alert_rules("Metals")
+    assert defaults["min_buy_score"] == 75
+
+    pm.save_alert_rules(
+        "Metals",
+        {
+            "min_buy_score": 80,
+            "max_rsi": 30.0,
+            "max_vs_metal_3m": -10.0,
+            "require_low_dilution": True,
+            "alert_insider_buying": True,
+        },
+    )
+    # Updating tickers should preserve alert_rules
+    pm.add_ticker("Metals", "NEM", "NEM", "Newmont")
+    loaded_rules = pm.get_alert_rules("Metals")
+    assert loaded_rules["min_buy_score"] == 80
+    assert loaded_rules["max_rsi"] == 30.0

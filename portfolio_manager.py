@@ -73,16 +73,33 @@ def load_portfolio(name: str) -> dict[str, Any]:
         return empty_result
 
 
-def save_portfolio(name: str, tickers: list[dict[str, str]]) -> None:
+def save_portfolio(
+    name: str,
+    tickers: list[dict[str, str]],
+    alert_rules: dict[str, Any] | None = None,
+) -> None:
     """
-    Atomically save portfolio to disk.
+    Atomically save portfolio to disk (preserving optional alert_rules if present).
     tickers is a list of dicts: {"original": str, "yahoo": str, "display_name": str}
     """
     _ensure_dir()
     path = _safe_path(name)
     temp_path = PORTFOLIOS_DIR / f".{path.name}.tmp"
 
-    payload = {"name": name, "tickers": tickers}
+    if alert_rules is None and path.exists():
+        try:
+            with open(path, "r", encoding="utf-8") as existing_f:
+                existing_data = json.load(existing_f)
+            if isinstance(existing_data, dict) and isinstance(
+                existing_data.get("alert_rules"), dict
+            ):
+                alert_rules = existing_data["alert_rules"]
+        except (json.JSONDecodeError, OSError):
+            pass
+
+    payload: dict[str, Any] = {"name": name, "tickers": tickers}
+    if isinstance(alert_rules, dict):
+        payload["alert_rules"] = alert_rules
     try:
         with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
@@ -93,6 +110,28 @@ def save_portfolio(name: str, tickers: list[dict[str, str]]) -> None:
             temp_path.unlink()
         logger.error(f"Error saving portfolio '{name}': {e}")
         raise
+
+
+def get_alert_rules(name: str) -> dict[str, Any]:
+    """Return saved alert rules for a portfolio (with sensible defaults)."""
+    defaults: dict[str, Any] = {
+        "min_buy_score": 75,
+        "max_rsi": 35.0,
+        "max_vs_metal_3m": -8.0,
+        "require_low_dilution": True,
+        "alert_insider_buying": True,
+    }
+    data = load_portfolio(name)
+    saved = data.get("alert_rules")
+    if isinstance(saved, dict):
+        defaults.update(saved)
+    return defaults
+
+
+def save_alert_rules(name: str, rules: dict[str, Any]) -> None:
+    """Persist smart alert rule thresholds inside the portfolio JSON."""
+    data = load_portfolio(name)
+    save_portfolio(name, data.get("tickers", []), alert_rules=dict(rules))
 
 
 def delete_portfolio(name: str) -> bool:

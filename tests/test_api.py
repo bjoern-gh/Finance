@@ -128,9 +128,11 @@ async def test_screen_opportunities_endpoint():
 
 @pytest.mark.anyio
 async def test_health_snapshots_and_alerts_endpoints():
+    from version import APP_VERSION
+
     health = await health_check()
     assert health["status"] == "ok"
-    assert health["version"] == "1.12.0"
+    assert health["version"] == APP_VERSION
 
     with patch("api.get_ticker_catalysts", return_value={"symbol": "WPM", "news": [], "calendar": {}}):
         cats = await get_catalysts_endpoint("WPM", primary_symbol=None)

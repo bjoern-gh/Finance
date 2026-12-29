@@ -1,4 +1,4 @@
-# Financial Analysis App (v1.12.0)
+# Financial Analysis App (v1.13.0)
 
 A stock analysis application that fetches live data from Yahoo Finance, calculates key metrics, and lets you manage multiple watchlists/portfolios. Built with Streamlit (UI), FastAPI (REST API), and yfinance.
 
@@ -21,12 +21,13 @@ A stock analysis application that fetches live data from Yahoo Finance, calculat
 - **Catalysts, Earnings Calendar & Tagged News** — Fetches upcoming earnings/ex-dividend dates and recent headlines (`get_ticker_catalysts`) with automatic cross-listing fallback and mining catalyst tags (`Dilution / Financing`, `M&A / Deal`, `Earnings / Guidance`, `Dividend`, `Permitting / Risk`)
 - **90-Day Return Correlation Heatmap** — Visualizes pairwise daily return correlation across selected peers and metal benchmarks (`GC=F`, `SI=F`, `PL=F`, `HG=F`) to verify genuine portfolio diversification
 - **Automated CLI & API Opportunity Screening** — `main.py` CLI flags (`--portfolio`, `--min-score`, `--top`, `--exclude-high-dilution`, `--notify` via Discord/Slack/Telegram) plus FastAPI endpoints `/analyze`, `/macro`, `/opportunities`, `/scan-all`, `/catalysts/{symbol}`, `/alerts/{portfolio}`, `/snapshots/{portfolio}`, and `/health`
-- **Precious Metals Macro Pulse** — Live spot/futures banner (`GC=F` Gold, `SI=F` Silver, `PL=F` Platinum, `PA=F` Palladium, `HG=F` Copper), mining ETFs (`GDX`, `GDXJ`, `SIL`), DXY, 30-day sparklines, Gold/Silver ratio, and miners-vs-metal 1M spread signals
+- **Precious Metals Macro Pulse** — Live spot/futures banner (`GC=F` Gold, `SI=F` Silver, `PL=F` Platinum, `PA=F` Palladium, `HG=F` Copper), mining ETFs (`GDX`, `GDXJ`, `SIL`), DXY, 30-day sparklines, Gold/Silver ratio, miners-vs-metal 1M spread signals, plus cross-asset macro ratios: Gold/Oil (`CL=F`), Gold/S&P 500 (`^GSPC`), US 10Y Yield (`^TNX`), and TIPS (`TIP`)
 - **Metal-Relative Divergence & Beta Engine** — Computes 90-day rolling Beta/Correlation and 3-month return spread against each resource stock's primary metal (`GC=F`, `SI=F`, `PL=F`, `HG=F`), flagging `Lagging Metal (Setup)` catch-up opportunities and separating dilution-risk laggards
 - **Share Dilution, Burn Trend & Insider Conviction** — Tracks YoY share count dilution % from balance sheets, quarterly cash-burn momentum (`Cash Flow +`, `Improving`, `Steady Burn`, `Accelerating Burn`), and 6-month open-market insider buying signals
 - **Stage-Aware Buying Score** — Calibrates the 0–100 composite Buy Score along the Lassonde Curve (`Junior Explorer` / `Developer` weight net cash backing, cash runway, and insider buying instead of P/E or margins; `Producer` / `Royalty & Streaming` incorporate `EV/EBITDA` and `FCF Yield %`)
 - **Capital Allocation & Deploy Planner (EUR)** — Computes EUR position values, unrealized P&L, weight drift vs. targets, and recommends how to deploy new EUR capital across underweight, low-dilution opportunities
-- **Resource Portfolio Exposure & Strategy Pills** — Filter buying opportunities by `Metal laggards (Catch-up)`, `Insider net buying`, and `Low-dilution juniors`, and inspect Lassonde stage and commodity mix charts
+- **Resource Portfolio Exposure, Risk Metrics & Strategy Pills** — Filter buying opportunities by `Metal laggards (Catch-up)`, `Insider net buying`, and `Low-dilution juniors`, inspect EUR value-weighted (or equal-weight) Lassonde stage and commodity mix charts, plus blended 90d metal beta, weighted ATR %, and tracked EUR value
+- **Instant Startup Snapshot Auto-Load, Selective Retry & Persistent Alerts** — Automatically loads the latest saved snapshot with deltas on startup, lets you retry only failed tickers without re-scanning healthy rows, persists smart buying alert thresholds per portfolio (`alert_rules`), and keeps API/UI versions synced from `pyproject.toml` (`version.py`)
 - **Simply Wall St 5-Pillar Snowflake Radar Chart** — Interactive polar visualization (Value, Future Growth, Past Performance, Financial Health, Dividend Sustainability; 0–30 score) embedded into opportunity dossiers and the charts tab
 - **Mining Lifecycle Classification (Lassonde Curve)** — Auto-classifies resource companies into **Junior Explorer**, **Developer**, **Producer**, or **Royalty & Streaming**, tailoring fundamental models for pre-revenue vs producing miners
 - **Commodity & Mineral Exposure Tagging** — Identifies primary exposure to **Precious Metals** (Gold, Silver, PGMs), **Critical & Energy Transition Metals** (Copper, Uranium, Lithium, Nickel, Cobalt, Rare Earths, Graphite), and Base/Industrial Metals
@@ -351,7 +352,10 @@ include_market_cap = True
 Finance/
 ├── streamlit_app.py       # Streamlit UI — portfolios, search, analysis, charts
 ├── financial_analyzer.py  # Core logic — data fetch, metric calculation, categorization
-├── portfolio_manager.py   # Portfolio CRUD — JSON files in portfolios/
+├── portfolio_manager.py   # Portfolio CRUD & persistent alert rules — JSON files in portfolios/
+├── snapshot_manager.py    # Historical scan snapshots & delta calculations
+├── version.py             # Single-source-of-truth APP_VERSION loader (from pyproject.toml)
+├── .github/workflows/     # GitHub Actions CI (ruff + pytest on Python 3.11–3.13)
 ├── api.py                 # FastAPI REST endpoint
 ├── main.py                # Console entry point
 ├── agent.py               # AI Agent functionality (POC)
