@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2026-12-29
+
+### Added
+- **Personal Buy Targets, Buy Zone Flags & Thesis Notes**:
+  - Extended `update_ticker_holdings` and `bulk_update_holdings` in `portfolio_manager.py` with optional `buy_target` and `notes` fields.
+  - Added `annotate_buy_targets` in `financial_analyzer.py`, `BUY ZONE` column/badge styling, an **`In Buy Zone`** pill in Buying Opportunities, and automatic Buy Zone triggers inside `evaluate_alerts`.
+  - Expanded the **Holdings, buy targets & thesis notes** `st.data_editor` in Build Portfolio.
+- **Catalysts, Earnings Calendar & Tagged News (`get_ticker_catalysts`)**:
+  - Fetches recent headlines (supporting both flat and nested `yfinance` news schemas) with mining keyword tagging (`Dilution / Financing`, `M&A / Deal`, `Earnings / Guidance`, `Dividend`, `Permitting / Risk`) and upcoming earnings/ex-dividend dates, falling back to `Primary Symbol` for regional listings.
+  - Added a **Catalysts & recent news** expander in the Charts tab and `GET /catalysts/{yahoo_symbol}` in `api.py`.
+- **90-Day Return Correlation Heatmap (`calculate_correlation_matrix`, `build_correlation_heatmap`)**:
+  - Renders a Plotly correlation matrix alongside the multi-peer comparison chart in the Charts tab to assess real diversification across stocks and metal benchmarks.
+- **Cross-Portfolio Scanner & API/Docker Polish**:
+  - Added `GET /scan-all` in `api.py` to scan unique tickers across all saved portfolios and return ranked opportunities.
+  - Synced FastAPI version to `1.12.0` and updated `docker-compose.yml` API healthcheck to hit `/health`.
+
+---
+
 ## [1.11.0] - 2026-12-22
 
 ### Added

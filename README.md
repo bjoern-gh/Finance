@@ -1,4 +1,4 @@
-# Financial Analysis App (v1.11.0)
+# Financial Analysis App (v1.12.0)
 
 A stock analysis application that fetches live data from Yahoo Finance, calculates key metrics, and lets you manage multiple watchlists/portfolios. Built with Streamlit (UI), FastAPI (REST API), and yfinance.
 
@@ -17,7 +17,10 @@ A stock analysis application that fetches live data from Yahoo Finance, calculat
 - **Historical Snapshot Tracking & Score Deltas** — Persists up to 30 analysis snapshots per portfolio (`snapshot_manager.py`) to show `Δ Score`, `Δ Price (%)`, `Score Change`, a "What changed since last scan" banner, and historical Buy Score trend charts
 - **Jurisdiction Risk Classification** — Tags mining stocks by operating region and risk tier (`Tier 1 (Low Risk)`, `Tier 2 (Moderate)`, `Tier 3 (Elevated)`, `Diversified`) from company summaries with zero extra API calls
 - **Cross-Listed Duplicate Detection & Smart In-App Alerts** — Flags duplicate cross-listings sharing the same resolved `Primary Symbol` (e.g., `RG3.MU` & `RGLD`) and evaluates customizable in-app buying alert thresholds (`evaluate_alerts`)
-- **Automated CLI & API Opportunity Screening** — `main.py` CLI flags (`--portfolio`, `--min-score`, `--top`, `--exclude-high-dilution`, `--notify` via Discord/Slack/Telegram) plus FastAPI endpoints `/analyze`, `/macro`, `/opportunities`, `/alerts/{portfolio}`, `/snapshots/{portfolio}`, and `/health`
+- **Personal Buy Targets, Buy Zones & Thesis Notes** — Set target buy prices and investment notes per ticker in Build Portfolio; automatically flags `BUY ZONE` entries across tables, strategy pills, and Smart Buying Alerts
+- **Catalysts, Earnings Calendar & Tagged News** — Fetches upcoming earnings/ex-dividend dates and recent headlines (`get_ticker_catalysts`) with automatic cross-listing fallback and mining catalyst tags (`Dilution / Financing`, `M&A / Deal`, `Earnings / Guidance`, `Dividend`, `Permitting / Risk`)
+- **90-Day Return Correlation Heatmap** — Visualizes pairwise daily return correlation across selected peers and metal benchmarks (`GC=F`, `SI=F`, `PL=F`, `HG=F`) to verify genuine portfolio diversification
+- **Automated CLI & API Opportunity Screening** — `main.py` CLI flags (`--portfolio`, `--min-score`, `--top`, `--exclude-high-dilution`, `--notify` via Discord/Slack/Telegram) plus FastAPI endpoints `/analyze`, `/macro`, `/opportunities`, `/scan-all`, `/catalysts/{symbol}`, `/alerts/{portfolio}`, `/snapshots/{portfolio}`, and `/health`
 - **Precious Metals Macro Pulse** — Live spot/futures banner (`GC=F` Gold, `SI=F` Silver, `PL=F` Platinum, `PA=F` Palladium, `HG=F` Copper), mining ETFs (`GDX`, `GDXJ`, `SIL`), DXY, 30-day sparklines, Gold/Silver ratio, and miners-vs-metal 1M spread signals
 - **Metal-Relative Divergence & Beta Engine** — Computes 90-day rolling Beta/Correlation and 3-month return spread against each resource stock's primary metal (`GC=F`, `SI=F`, `PL=F`, `HG=F`), flagging `Lagging Metal (Setup)` catch-up opportunities and separating dilution-risk laggards
 - **Share Dilution, Burn Trend & Insider Conviction** — Tracks YoY share count dilution % from balance sheets, quarterly cash-burn momentum (`Cash Flow +`, `Improving`, `Steady Burn`, `Accelerating Burn`), and 6-month open-market insider buying signals

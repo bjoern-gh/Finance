@@ -1,3 +1,38 @@
+# Release Notes — Version 1.12.0
+
+**Release Date:** December 29, 2026  
+**Build:** v1.12.0  
+**Test Suite:** 184 passing tests (`3.51s`)  
+**Code Quality:** 0 Ruff violations  
+**Compatibility:** Python 3.11–3.13, Streamlit 1.31+ (tested with 1.67+), FastAPI 0.108+  
+
+---
+
+## Executive Summary
+
+Version 1.12.0 introduces **personal Buy Targets & thesis notes with automatic `BUY ZONE` alerts**, a **mining catalysts & tagged news panel** (earnings, ex-dividend, financing/dilution headlines with cross-listing fallback), a **90-day return correlation heatmap** for peer diversification checks, and a **cross-portfolio `/scan-all` API endpoint** alongside a Docker `/health` check upgrade.
+
+---
+
+## Key Highlights & Improvements
+
+### 1. Personal Buy Targets, Buy Zones & Thesis Notes
+- **Editable Thesis Fields (`portfolio_manager.py`)**: Track optional `buy_target` price and `notes` per ticker in the Build Portfolio editor.
+- **Automatic `BUY ZONE` Detection (`annotate_buy_targets`, `evaluate_alerts`)**: Flags stocks trading at or below your target price, surfaces an **`In Buy Zone`** strategy pill in Buying Opportunities, and fires smart alerts automatically.
+
+### 2. Mining Catalysts, Earnings Calendar & Tagged News
+- **Headlines & Calendar (`get_ticker_catalysts`)**: Pulls recent news (handling nested `yfinance` schemas) and upcoming earnings/ex-dividend dates with automatic fallback to `Primary Symbol` for regional listings.
+- **Keyword Risk Tagging**: Highlights `Dilution / Financing`, `M&A / Deal`, `Earnings / Guidance`, `Dividend`, and `Permitting / Risk` headlines directly inside the Charts tab and via `GET /catalysts/{yahoo_symbol}`.
+
+### 3. 90-Day Return Correlation Heatmap
+- **Diversification Matrix (`calculate_correlation_matrix`, `build_correlation_heatmap`)**: Displays pairwise daily return correlations across compared peers and metal benchmarks (`GC=F`, `SI=F`, `PL=F`, `HG=F`).
+
+### 4. Multi-Portfolio Scanning & Docker Polish
+- **Cross-Portfolio Scan (`GET /scan-all`)**: Deduplicates tickers across all saved portfolios and returns ranked buying opportunities.
+- **Healthcheck Upgrade**: Pointed `docker-compose.yml` API healthcheck to `/health` and synced API version to `1.12.0`.
+
+---
+
 # Release Notes — Version 1.11.0
 
 **Release Date:** December 22, 2026  
