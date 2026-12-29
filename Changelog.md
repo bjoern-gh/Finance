@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-22
+
+### Added
+- **Historical Snapshot & Delta Tracking (`snapshot_manager.py`)**:
+  - Added atomic JSON snapshot persistence under `portfolios/.snapshots/` (retains up to 30 scans per portfolio).
+  - Added `compute_snapshot_deltas` computing `Δ Score`, `Δ Price (%)`, `Δ RSI`, and `Score Change` labels (`New Top Opp`, `New Dilution Risk`, `Up +N`, `Down -N`).
+  - Added a "Changes since previous scan" summary banner in Analysis and a Historical Buy Score trend chart in the Charts tab.
+- **Mining Jurisdiction Risk Engine (`determine_jurisdiction_risk`)**:
+  - Classifies primary operating region and risk tier (`Tier 1 (Low Risk)`, `Tier 2 (Moderate)`, `Tier 3 (Elevated)`, `Diversified`) from company summaries and country metadata without extra network calls.
+  - Added Jurisdiction Tier badges, table column styling, multi-select filtering, and elevated-risk notes in `_calculate_buy_score`.
+- **Cross-Listed Duplicate Detection & Smart Alert Rules**:
+  - Added `find_duplicate_holdings` flagging duplicate tickers sharing the same resolved `Primary Symbol` (e.g., `RG3.MU` & `RGLD`).
+  - Added `evaluate_alerts` and an interactive **Smart buying alerts** threshold panel in Analysis.
+  - Expanded `PRIMARY_SYMBOL_MAP` (`PA2.F -> PAAS`, `EOAA.F -> EOAN.DE`, `DHL.F -> DHL.DE`, `DTE.F -> DTE.DE`, `LYIC.F -> LYC.AX`, `4BY1.F -> 1211.HK`, `ZJS1.MU -> JKS`) and `ROYALTY_STREAMING_REGISTRY` / `ROYALTY_COMPANY_NAMES`.
+- **API & AI Analyst Enhancements**:
+  - Added `GET /health`, `GET /snapshots/{portfolio}`, and `GET /alerts/{portfolio}` endpoints in `api.py` and synced API version to `1.11.0`.
+  - Extended `LocalPortfolioCopilot` in `agent.py` with `"What changed since last scan?"` and `"Compare Tier 1 vs Tier 3 jurisdictions"` intents and starter pills.
+
+---
+
 ## [1.10.0] - 2026-12-14
 
 ### Added

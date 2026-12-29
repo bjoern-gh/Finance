@@ -1,3 +1,40 @@
+# Release Notes — Version 1.11.0
+
+**Release Date:** December 22, 2026  
+**Build:** v1.11.0  
+**Test Suite:** 183 passing tests (`0.86s`)  
+**Code Quality:** 0 Ruff violations  
+**Compatibility:** Python 3.11–3.13, Streamlit 1.31+ (tested with 1.67+), FastAPI 0.108+  
+
+---
+
+## Executive Summary
+
+Version 1.11.0 adds **historical Buy Score & snapshot delta tracking**, **mining jurisdiction risk classification**, **cross-listed duplicate ticker detection**, **configurable in-app and REST smart alerts**, and **expanded cross-listing/royalty mappings**. It turns each scan from a one-off snapshot into a longitudinal tracker that highlights newly emerging buying setups and risk shifts over time.
+
+---
+
+## Key Highlights & Improvements
+
+### 1. Historical Snapshots & Delta Tracking (`snapshot_manager.py`)
+- **Persistent Scan History**: Saves compact timestamped snapshots under `portfolios/.snapshots/` (up to 30 per portfolio) with atomic writes.
+- **Score & Price Deltas**: Automatically computes `Δ Score`, `Δ Price (%)`, `Δ RSI`, and `Score Change` labels, highlights new Top Opportunities and new High-Dilution flags, and renders a **Historical Buy Score trend** chart in the Charts tab.
+
+### 2. Mining Jurisdiction Risk Engine
+- **Zero-Latency Classification (`determine_jurisdiction_risk`)**: Parses company summaries and country metadata to assign `Tier 1 (Low Risk)`, `Tier 2 (Moderate)`, `Tier 3 (Elevated)`, or `Diversified` tiers.
+- **UI & Buy Score Integration**: Adds Jurisdiction Tier badges, color-coded columns, multi-select filtering, and elevated-risk flags in Opportunity Dossiers.
+
+### 3. Duplicate Detection, Smart Alerts & Expanded Registries
+- **Cross-Listed Duplicate Warnings (`find_duplicate_holdings`)**: Flags duplicate listings pointing to the same underlying company (e.g., `RG3.MU` & `RGLD`).
+- **Configurable Alert Rules (`evaluate_alerts`)**: Interactive threshold expander in Analysis (min Buy Score, max RSI, metal-lagging spread, exclude high dilution, insider buying).
+- **Mapping Upgrades**: Added `PA2.F`, `EOAA.F`, `DHL.F`, `DTE.F`, `LYIC.F`, `4BY1.F`, `ZJS1.MU` to `PRIMARY_SYMBOL_MAP` and added junior royalty issuers (`Nations Royalty`, `Versamet Royalties`, `Silver Crown Royalties`, `Summit Royalties`) to royalty registries.
+
+### 4. REST API & AI Analyst Updates
+- **New FastAPI Endpoints**: Added `GET /health`, `GET /snapshots/{portfolio}`, and `GET /alerts/{portfolio}`, and synced API `version` to `1.11.0`.
+- **AI Analyst Upgrades**: Added snapshot delta and jurisdiction-comparison intents and starter pills to `LocalPortfolioCopilot`.
+
+---
+
 # Release Notes — Version 1.10.0
 
 **Release Date:** December 14, 2026  
