@@ -32,13 +32,16 @@ from agent import create_default_agent
 from financial_analyzer import (
     COMMODITY_BENCHMARK_MAP,
     analyze_tickers,
+    annotate_buy_targets,
     calculate_capital_allocation_plan,
+    calculate_correlation_matrix,
     evaluate_alerts,
     find_duplicate_holdings,
     format_large_number,
     get_financial_metrics,
     get_precious_metals_macro,
     get_price_history,
+    get_ticker_catalysts,
     parse_and_convert_tickers,
 )
 from financial_analyzer import (
@@ -175,6 +178,14 @@ def get_single_ticker_metrics_cached(yahoo_symbol: str) -> dict:
 def get_precious_metals_macro_cached(period: str = "1y") -> dict:
     """Fetch and cache precious metals spot/ETF macro benchmarks and ratios."""
     return get_precious_metals_macro(period=period)
+
+
+@st.cache_data(ttl=600, max_entries=100)
+def get_ticker_catalysts_cached(
+    yahoo_symbol: str, primary_symbol: str | None = None
+) -> dict:
+    """Fetch and cache recent tagged news headlines and earnings/dividend dates."""
+    return get_ticker_catalysts(yahoo_symbol, primary_symbol=primary_symbol)
 
 
 # ── Styling helpers ───────────────────────────────────────────────────────────
@@ -363,9 +374,19 @@ def get_column_config(df: pd.DataFrame) -> dict:
             "Jurisdiction Tier",
             "Score Change",
             "Primary Symbol",
+            "In Buy Zone",
+            "Notes",
         ]:
             config[col] = st.column_config.TextColumn(
                 col,
+            )
+            continue
+
+        if col == "Buy Target":
+            config[col] = st.column_config.NumberColumn(
+                "Buy Target",
+                help="Personal target buy price (in stock trading currency)",
+                format="%.2f",
             )
             continue
 
@@ -565,6 +586,11 @@ def style_dataframe(df: pd.DataFrame):
             return "color: #38bdf8;"
         return ""
 
+    def color_buy_zone(val):
+        if str(val) == "BUY ZONE":
+            return "background-color: #1b5e20; color: white; font-weight: bold;"
+        return ""
+
     styler = df.style
     if "Buy Score" in df.columns:
         styler = styler.map(color_buy_score, subset=["Buy Score"])
@@ -572,6 +598,8 @@ def style_dataframe(df: pd.DataFrame):
         styler = styler.map(color_delta_score, subset=["Δ Score"])
     if "Jurisdiction Tier" in df.columns:
         styler = styler.map(color_jurisdiction, subset=["Jurisdiction Tier"])
+    if "In Buy Zone" in df.columns:
+        styler = styler.map(color_buy_zone, subset=["In Buy Zone"])
     if "Opportunity Rating" in df.columns:
         styler = styler.map(color_opportunity, subset=["Opportunity Rating"])
     if "Target Upside (%)" in df.columns:
@@ -1039,6 +1067,37 @@ def build_peer_comparison_chart(
     )
     fig.update_xaxes(gridcolor="rgba(148, 163, 184, 0.15)")
     fig.update_yaxes(gridcolor="rgba(148, 163, 184, 0.15)")
+    return fig
+
+
+def build_correlation_heatmap(corr_df: pd.DataFrame) -> go.Figure | None:
+    """Build a Plotly correlation heatmap across stocks and metal benchmarks."""
+    if corr_df is None or corr_df.empty or corr_df.shape[0] < 2:
+        return None
+
+    fig = go.Figure(
+        data=go.Heatmap(
+            z=corr_df.values,
+            x=list(corr_df.columns),
+            y=list(corr_df.index),
+            zmin=-1.0,
+            zmax=1.0,
+            colorscale="RdBu",
+            reversescale=True,
+            text=corr_df.values,
+            texttemplate="%{text:.2f}",
+            hovertemplate="%{x} vs %{y}: <b>%{z:.2f}</b><extra></extra>",
+        )
+    )
+    fig.update_layout(
+        title="90-day return correlation matrix (diversification check)",
+        height=380,
+        template="plotly_dark",
+        font={"family": "Inter, -apple-system, BlinkMacSystemFont, sans-serif"},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin={"l": 10, "r": 10, "t": 45, "b": 10},
+    )
     return fig
 
 
@@ -1610,12 +1669,12 @@ def render_build_tab():
                     st.rerun()
 
             with st.expander(
-                ":material/account_balance_wallet: Holdings & target weights (optional)",
+                ":material/account_balance_wallet: Holdings, buy targets & thesis notes (optional)",
                 expanded=False,
             ):
                 st.caption(
-                    "Optionally enter your shares, average buy price (in stock currency), "
-                    "and target portfolio weight (%) to unlock unrealized P&L and the Deploy €X planner."
+                    "Optionally enter shares, average buy price, target weight (%), "
+                    "personal **Buy Target** price (in stock currency), and thesis notes."
                 )
                 holdings_df = pd.DataFrame(
                     [
@@ -1625,6 +1684,8 @@ def render_build_tab():
                             "shares": float(t.get("shares") or 0.0),
                             "avg_cost": float(t.get("avg_cost") or 0.0),
                             "target_weight": float(t.get("target_weight") or 0.0),
+                            "buy_target": float(t.get("buy_target") or 0.0),
+                            "notes": str(t.get("notes") or ""),
                         }
                         for t in tickers
                     ]
@@ -1649,18 +1710,24 @@ def render_build_tab():
                             step=1.0,
                             format="%.1f%%",
                         ),
+                        "buy_target": st.column_config.NumberColumn(
+                            "Buy Target", min_value=0.0, step=0.1, format="%.2f"
+                        ),
+                        "notes": st.column_config.TextColumn(
+                            "Thesis Notes", width="medium"
+                        ),
                     },
                     width="stretch",
                     hide_index=True,
                 )
                 if st.button(
-                    ":material/save: Save holdings & target weights",
+                    ":material/save: Save holdings, buy targets & notes",
                     key=f"save_holdings_{portfolio_name}",
                 ):
                     pm.bulk_update_holdings(
                         portfolio_name, edited_holdings.to_dict(orient="records")
                     )
-                    st.success("Saved holdings & target weights.")
+                    st.success("Saved holdings, buy targets & thesis notes.")
                     st.rerun()
 
     # ── Portfolio export / import ──
@@ -1890,6 +1957,7 @@ def render_analysis_tab():
     if run:
         with st.spinner("Fetching data from Yahoo Finance..."):
             raw_df = run_analysis_cached(ticker_tuples)
+        raw_df = annotate_buy_targets(raw_df, tickers)
         prev_snaps = sm.load_snapshots(portfolio_name)
         prev_snap = prev_snaps[-1] if prev_snaps else None
         enriched_df, snap_summary = sm.compute_snapshot_deltas(raw_df, prev_snap)
@@ -2010,6 +2078,8 @@ def render_analysis_results(
             "Δ Score",
             "Δ Price (%)",
             "Score Change",
+            "Buy Target",
+            "In Buy Zone",
             "Snowflake Score",
             "Opportunity Rating",
             "Target Upside (%)",
@@ -2225,6 +2295,11 @@ def render_analysis_results(
                 "Value bargains (P/E < 15)",
             ]
             if (
+                "In Buy Zone" in view_df.columns
+                and (view_df["In Buy Zone"] == "BUY ZONE").any()
+            ):
+                opp_views.insert(1, "In Buy Zone")
+            if (
                 "Opportunity Rating" in view_df.columns
                 and (view_df["Opportunity Rating"] == "Value Trap Risk").any()
             ):
@@ -2277,6 +2352,15 @@ def render_analysis_results(
                     .astype(str)
                     .str.startswith("High")
                 ].copy()
+                if has_score:
+                    display_rec_df = display_rec_df.sort_values(
+                        by="Buy Score", ascending=False, na_position="last"
+                    )
+            elif (
+                selected_opp_view == "In Buy Zone"
+                and "In Buy Zone" in view_df.columns
+            ):
+                display_rec_df = view_df[view_df["In Buy Zone"] == "BUY ZONE"].copy()
                 if has_score:
                     display_rec_df = display_rec_df.sort_values(
                         by="Buy Score", ascending=False, na_position="last"
@@ -2753,6 +2837,48 @@ def render_charts_tab():
                     )
                 else:
                     st.info("Insufficient overlapping price history for selected peers.")
+
+                corr_histories = {}
+                corr_syms = [yahoo_symbol, *selected_peers]
+                if bench_arg:
+                    corr_syms.append(bench_arg)
+                for c_sym in dict.fromkeys(corr_syms):
+                    h = get_price_history_cached(c_sym, period)
+                    if not h.empty:
+                        corr_histories[c_sym] = h
+                corr_df = calculate_correlation_matrix(corr_histories, lookback_days=90)
+                corr_fig = build_correlation_heatmap(corr_df)
+                if corr_fig:
+                    st.plotly_chart(
+                        corr_fig,
+                        width="stretch",
+                        alt="90-day return correlation heatmap",
+                    )
+
+    # Catalysts: upcoming earnings/ex-dividend dates & tagged news headlines
+    with st.expander(
+        f":material/newspaper: Catalysts & recent news for {yahoo_symbol}",
+        expanded=False,
+    ):
+        primary_sym = r.get("Primary Symbol") if isinstance(r, dict) else None
+        cats = get_ticker_catalysts_cached(yahoo_symbol, primary_symbol=primary_sym)
+        cal = cats.get("calendar") or {}
+        if cal:
+            cc_cols = st.columns(len(cal))
+            for col, (k, v) in zip(cc_cols, cal.items()):
+                col.metric(k, v)
+        news_list = cats.get("news") or []
+        if news_list:
+            for item in news_list:
+                tag_str = " ".join(f"`{t}`" for t in item.get("tags", []))
+                date_str = item.get("date") or ""
+                pub_str = item.get("publisher") or ""
+                meta = " · ".join(x for x in (date_str, pub_str) if x)
+                link = item.get("link")
+                title_md = f"[{item['title']}]({link})" if link else f"**{item['title']}**"
+                st.markdown(f"- {title_md} {tag_str}  \n  *{meta}*")
+        else:
+            st.caption("No recent headlines available for this listing.")
 
     # Historical Buy Score trend from saved snapshots
     score_hist_df = sm.get_symbol_score_history(

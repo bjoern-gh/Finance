@@ -7,11 +7,13 @@ import pytest
 
 from api import (
     analyze_financial_data,
+    get_catalysts_endpoint,
     get_macro_pulse,
     get_portfolio_alerts,
     get_portfolio_snapshots,
     health_check,
     read_root,
+    scan_all_portfolios,
     screen_opportunities,
     search_tickers,
 )
@@ -128,7 +130,21 @@ async def test_screen_opportunities_endpoint():
 async def test_health_snapshots_and_alerts_endpoints():
     health = await health_check()
     assert health["status"] == "ok"
-    assert health["version"] == "1.11.0"
+    assert health["version"] == "1.12.0"
+
+    with patch("api.get_ticker_catalysts", return_value={"symbol": "WPM", "news": [], "calendar": {}}):
+        cats = await get_catalysts_endpoint("WPM", primary_symbol=None)
+        assert cats["symbol"] == "WPM"
+
+    with (
+        patch("api.pm.list_portfolios", return_value=["Metals", "Tech"]),
+        patch("api.pm.load_portfolio", side_effect=[{"tickers": [{"original": "WPM", "yahoo": "WPM"}]}, {"tickers": [{"original": "WPM", "yahoo": "WPM"}]}]),
+        patch("api.analyze_tickers", return_value=pd.DataFrame([{"Yahoo Symbol": "WPM", "Buy Score": 82, "Dilution Risk": "Low (Cash Flow +)", "Status": "OK"}])),
+    ):
+        scan = await scan_all_portfolios(min_score=70, exclude_high_dilution=True)
+        assert scan["portfolios_scanned"] == 2
+        assert scan["unique_tickers"] == 1
+        assert scan["count"] == 1
 
     with patch("api.sm.load_snapshots", return_value=[{"timestamp": "2026-12-01", "rows": []}]):
         snaps = await get_portfolio_snapshots("Metals")

@@ -133,10 +133,12 @@ def test_update_ticker_holdings_and_bulk_update(temp_portfolios_dir):
 
     changed = pm.bulk_update_holdings(
         "Metals",
-        [{"yahoo": "NEM", "shares": 20.0, "avg_cost": 42.5, "target_weight": 60.0}],
+        [{"yahoo": "NEM", "shares": 20.0, "avg_cost": 42.5, "target_weight": 60.0, "buy_target": 39.0, "notes": "Add on dip"}],
     )
     assert changed is True
     loaded2 = pm.load_portfolio("Metals")
     nem = next(t for t in loaded2["tickers"] if t["yahoo"] == "NEM")
     assert nem["shares"] == 20.0
     assert nem["target_weight"] == 60.0
+    assert nem["buy_target"] == 39.0
+    assert nem["notes"] == "Add on dip"

@@ -10,6 +10,7 @@ from financial_analyzer import (
     analyze_tickers,
     evaluate_alerts,
     get_precious_metals_macro,
+    get_ticker_catalysts,
     parse_and_convert_tickers,
     search_company,
 )
@@ -17,7 +18,7 @@ from financial_analyzer import (
 app = FastAPI(
     title="Financial Analyzer API",
     description="API for analyzing financial tickers using Yahoo Finance data.",
-    version="1.11.0",
+    version="1.12.0",
 )
 
 logger = logging.getLogger(__name__)
@@ -149,7 +150,57 @@ async def screen_opportunities(
 @app.get("/health", response_model=dict)
 async def health_check():
     """Lightweight health check endpoint for container monitoring."""
-    return {"status": "ok", "version": "1.11.0"}
+    return {"status": "ok", "version": "1.12.0"}
+
+
+@app.get("/catalysts/{yahoo_symbol}", response_model=dict)
+async def get_catalysts_endpoint(
+    yahoo_symbol: str,
+    primary_symbol: str | None = Query(
+        None, description="Optional primary listing fallback for news/calendar."
+    ),
+):
+    """Return tagged news headlines and upcoming earnings/ex-dividend dates."""
+    return get_ticker_catalysts(yahoo_symbol, primary_symbol=primary_symbol)
+
+
+@app.get("/scan-all", response_model=dict)
+async def scan_all_portfolios(
+    min_score: int = Query(70, ge=0, le=100, description="Minimum Buy Score (0–100)."),
+    exclude_high_dilution: bool = Query(True),
+):
+    """Scan unique tickers across all saved portfolios and return ranked opportunities."""
+    seen: set[str] = set()
+    all_tuples: list[tuple[str, str]] = []
+    portfolio_names = pm.list_portfolios()
+    for name in portfolio_names:
+        for t in pm.load_portfolio(name).get("tickers", []):
+            y = t.get("yahoo")
+            if y and y not in seen:
+                seen.add(y)
+                all_tuples.append((t.get("original", y), y))
+
+    if not all_tuples:
+        return {"portfolios_scanned": len(portfolio_names), "count": 0, "opportunities": []}
+
+    df = analyze_tickers(all_tuples)
+    if df.empty:
+        return {"portfolios_scanned": len(portfolio_names), "count": 0, "opportunities": []}
+
+    sub = df[df["Status"] == "OK"].copy() if "Status" in df.columns else df.copy()
+    if exclude_high_dilution and "Dilution Risk" in sub.columns:
+        sub = sub[~sub["Dilution Risk"].astype(str).str.startswith("High")]
+    if "Buy Score" in sub.columns:
+        sub["_score"] = pd.to_numeric(sub["Buy Score"], errors="coerce").fillna(0)
+        sub = sub[sub["_score"] >= min_score].sort_values(by="_score", ascending=False)
+        sub = sub.drop(columns=["_score"])
+
+    return {
+        "portfolios_scanned": len(portfolio_names),
+        "unique_tickers": len(all_tuples),
+        "count": len(sub),
+        "opportunities": sub.to_dict(orient="records"),
+    }
 
 
 @app.get("/snapshots/{portfolio}", response_model=dict)

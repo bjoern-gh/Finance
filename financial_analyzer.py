@@ -2019,6 +2019,16 @@ def evaluate_alerts(
         ):
             reasons.append(f"Insider: {row.get('Insider Signal')}")
 
+        buy_target = pd.to_numeric(row.get("Buy Target"), errors="coerce")
+        curr_p = pd.to_numeric(row.get("Price"), errors="coerce")
+        if (
+            pd.notna(buy_target)
+            and float(buy_target) > 0
+            and pd.notna(curr_p)
+            and float(curr_p) <= float(buy_target)
+        ):
+            reasons.append(f"In Buy Zone ({float(curr_p):.2f} ≤ {float(buy_target):.2f})")
+
         if reasons:
             alerts.append(
                 {
@@ -2031,6 +2041,211 @@ def evaluate_alerts(
 
     alerts.sort(key=lambda a: (a["Buy Score"] or 0), reverse=True)
     return alerts
+
+
+_CATALYST_TAG_KEYWORDS = {
+    "Dilution / Financing": (
+        "offering",
+        "bought deal",
+        "private placement",
+        "equity raise",
+        "financing",
+        "warrant",
+        "share issuance",
+    ),
+    "M&A / Deal": ("acquisition", "merger", "acquire", "stream agreement", "royalty"),
+    "Earnings / Guidance": ("earnings", "results", "guidance", "production", "q1", "q2", "q3", "q4"),
+    "Dividend": ("dividend", "payout", "ex-dividend"),
+    "Permitting / Risk": ("halt", "suspend", "delay", "permit", "lawsuit", "strike"),
+}
+
+
+def _tag_headline(title: str) -> list[str]:
+    low = (title or "").lower()
+    return [
+        tag
+        for tag, kws in _CATALYST_TAG_KEYWORDS.items()
+        if any(kw in low for kw in kws)
+    ]
+
+
+def get_ticker_catalysts(
+    yahoo_symbol: str, primary_symbol: str | None = None, max_news: int = 8
+) -> dict[str, Any]:
+    """
+    Fetch recent news headlines (with mining catalyst tags) and upcoming
+    earnings/ex-dividend dates for a ticker, falling back to `primary_symbol`
+    when a regional listing lacks news or calendar data.
+    """
+    candidates = [yahoo_symbol]
+    if primary_symbol and primary_symbol != yahoo_symbol:
+        candidates.append(primary_symbol)
+
+    news_items: list[dict[str, Any]] = []
+    calendar_info: dict[str, str] = {}
+
+    for sym in candidates:
+        try:
+            t_obj = yf.Ticker(sym)
+        except (OSError, ValueError, TypeError, RuntimeError):
+            continue
+
+        if not news_items:
+            try:
+                raw_news = getattr(t_obj, "news", None) or []
+                if isinstance(raw_news, list):
+                    for item in raw_news[:max_news]:
+                        if not isinstance(item, dict):
+                            continue
+                        content = item.get("content") if isinstance(item.get("content"), dict) else {}
+                        title = item.get("title") or content.get("title") or ""
+                        if not title:
+                            continue
+                        link = (
+                            item.get("link")
+                            or (content.get("canonicalUrl") or {}).get("url")
+                            or (content.get("clickThroughUrl") or {}).get("url")
+                            or ""
+                        )
+                        publisher = (
+                            item.get("publisher")
+                            or (content.get("provider") or {}).get("displayName")
+                            or ""
+                        )
+                        pub_date = content.get("pubDate") or ""
+                        if not pub_date and item.get("providerPublishTime"):
+                            try:
+                                pub_date = pd.to_datetime(
+                                    item["providerPublishTime"], unit="s", utc=True
+                                ).strftime("%Y-%m-%d")
+                            except (ValueError, TypeError):
+                                pub_date = ""
+                        elif len(str(pub_date)) >= 10:
+                            pub_date = str(pub_date)[:10]
+
+                        news_items.append(
+                            {
+                                "title": str(title),
+                                "publisher": str(publisher),
+                                "date": str(pub_date),
+                                "link": str(link),
+                                "tags": _tag_headline(str(title)),
+                            }
+                        )
+            except (
+                requests.RequestException,
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                RuntimeError,
+            ) as e:
+                logger.debug(f"News fetch failed for {sym}: {e}")
+
+        if not calendar_info:
+            try:
+                cal = getattr(t_obj, "calendar", None)
+                if isinstance(cal, dict):
+                    ed = cal.get("Earnings Date")
+                    if ed:
+                        first_ed = ed[0] if isinstance(ed, (list, tuple)) else ed
+                        calendar_info["Earnings Date"] = str(first_ed)[:10]
+                    ex_div = cal.get("Ex-Dividend Date")
+                    if ex_div:
+                        calendar_info["Ex-Dividend Date"] = str(ex_div)[:10]
+            except (
+                requests.RequestException,
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                RuntimeError,
+            ) as e:
+                logger.debug(f"Calendar fetch failed for {sym}: {e}")
+
+        if news_items and calendar_info:
+            break
+
+    return {
+        "symbol": yahoo_symbol,
+        "news": news_items,
+        "calendar": calendar_info,
+    }
+
+
+def calculate_correlation_matrix(
+    histories: dict[str, pd.DataFrame], lookback_days: int = 90
+) -> pd.DataFrame:
+    """
+    Compute Pearson correlation matrix of daily returns across multiple symbols
+    (stocks and/or metal benchmarks like GC=F, SI=F).
+    """
+    series_list = []
+    for sym, hist in histories.items():
+        if not isinstance(hist, pd.DataFrame) or hist.empty or "Close" not in hist.columns:
+            continue
+        s = pd.to_numeric(hist["Close"], errors="coerce").dropna().copy()
+        if isinstance(s.index, pd.DatetimeIndex) and s.index.tz is not None:
+            s.index = s.index.tz_localize(None)
+        if isinstance(s.index, pd.DatetimeIndex):
+            s.index = s.index.normalize()
+        s = s[~s.index.duplicated(keep="last")]
+        if len(s) >= 10:
+            series_list.append(s.rename(sym))
+
+    if len(series_list) < 2:
+        return pd.DataFrame()
+
+    aligned = pd.concat(series_list, axis=1, join="inner").dropna()
+    if len(aligned) < 10:
+        return pd.DataFrame()
+
+    returns = aligned.pct_change().dropna().tail(lookback_days)
+    if len(returns) < 5:
+        return pd.DataFrame()
+
+    return returns.corr().round(2)
+
+
+def annotate_buy_targets(
+    df: pd.DataFrame, portfolio_tickers: list[dict[str, Any]]
+) -> pd.DataFrame:
+    """
+    Merge user-defined `buy_target` and `notes` from portfolio JSON onto an analysis
+    DataFrame, adding `Buy Target`, `In Buy Zone`, and `Notes` columns.
+    """
+    if df is None or df.empty:
+        return df
+
+    meta = {
+        t.get("yahoo"): {
+            "buy_target": float(t.get("buy_target") or 0.0),
+            "notes": str(t.get("notes") or "").strip(),
+        }
+        for t in (portfolio_tickers or [])
+        if t.get("yahoo")
+    }
+    out = df.copy()
+    targets = []
+    in_zone = []
+    notes = []
+
+    for _, row in out.iterrows():
+        sym = str(row.get("Yahoo Symbol", ""))
+        m = meta.get(sym, {"buy_target": 0.0, "notes": ""})
+        bt = m["buy_target"]
+        curr_p = pd.to_numeric(row.get("Price"), errors="coerce")
+        targets.append(round(bt, 2) if bt > 0 else pd.NA)
+        if bt > 0 and pd.notna(curr_p):
+            in_zone.append("BUY ZONE" if float(curr_p) <= bt else f"{((float(curr_p) - bt) / bt * 100.0):+.1f}% above")
+        else:
+            in_zone.append("N/A")
+        notes.append(m["notes"])
+
+    out["Buy Target"] = targets
+    out["In Buy Zone"] = in_zone
+    out["Notes"] = notes
+    return out
 
 
 def _get_optional_metrics(

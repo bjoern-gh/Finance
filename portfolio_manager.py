@@ -155,9 +155,11 @@ def update_ticker_holdings(
     shares: float = 0.0,
     avg_cost: float = 0.0,
     target_weight: float = 0.0,
+    buy_target: float = 0.0,
+    notes: str = "",
 ) -> bool:
     """
-    Update optional position sizing fields (shares, avg_cost, target_weight)
+    Update optional position sizing, buy target price, and thesis notes
     for an existing ticker in a portfolio. Returns True if ticker was found.
     """
     portfolio = load_portfolio(name)
@@ -168,6 +170,8 @@ def update_ticker_holdings(
             t["shares"] = max(0.0, round(float(shares or 0.0), 6))
             t["avg_cost"] = max(0.0, round(float(avg_cost or 0.0), 4))
             t["target_weight"] = max(0.0, min(100.0, round(float(target_weight or 0.0), 2)))
+            t["buy_target"] = max(0.0, round(float(buy_target or 0.0), 4))
+            t["notes"] = str(notes or "").strip()
             updated = True
             break
     if updated:
@@ -177,8 +181,8 @@ def update_ticker_holdings(
 
 def bulk_update_holdings(name: str, updates: list[dict[str, Any]]) -> bool:
     """
-    Batch-update holdings fields (shares, avg_cost, target_weight) keyed by yahoo symbol.
-    Returns True if portfolio had matching tickers updated.
+    Batch-update holdings fields (shares, avg_cost, target_weight, buy_target, notes)
+    keyed by yahoo symbol. Returns True if portfolio had matching tickers updated.
     """
     portfolio = load_portfolio(name)
     tickers = portfolio.get("tickers", [])
@@ -192,6 +196,10 @@ def bulk_update_holdings(name: str, updates: list[dict[str, Any]]) -> bool:
             t["target_weight"] = max(
                 0.0, min(100.0, round(float(u.get("target_weight") or 0.0), 2))
             )
+            if "buy_target" in u:
+                t["buy_target"] = max(0.0, round(float(u.get("buy_target") or 0.0), 4))
+            if "notes" in u:
+                t["notes"] = str(u.get("notes") or "").strip()
             changed = True
     if changed:
         save_portfolio(name, tickers)

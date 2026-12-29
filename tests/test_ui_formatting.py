@@ -4,6 +4,7 @@ import pandas as pd
 
 from streamlit_app import (
     KNOWN_FLOAT_COLUMNS,
+    build_correlation_heatmap,
     build_metal_comparison_chart,
     build_opportunity_scatter,
     build_peer_comparison_chart,
@@ -366,3 +367,13 @@ def test_opportunity_scatter_and_peer_comparison_charts(monkeypatch):
     assert cfg["Δ Price (%)"]["type_config"]["format"] == "%+.1f%%"
     assert cfg["Jurisdiction Tier"]["type_config"]["type"] == "text"
     assert cfg["Score Change"]["type_config"]["type"] == "text"
+
+    corr_df = pd.DataFrame([[1.0, 0.85], [0.85, 1.0]], index=["WPM", "GC=F"], columns=["WPM", "GC=F"])
+    corr_fig = build_correlation_heatmap(corr_df)
+    assert corr_fig is not None
+    assert len(corr_fig.data) == 1
+
+    bt_cfg = get_column_config(pd.DataFrame({"Buy Target": [50.0], "In Buy Zone": ["BUY ZONE"], "Notes": ["Add on dip"]}))
+    assert bt_cfg["Buy Target"]["type_config"]["format"] == "%.2f"
+    assert bt_cfg["In Buy Zone"]["type_config"]["type"] == "text"
+    assert bt_cfg["Notes"]["type_config"]["type"] == "text"

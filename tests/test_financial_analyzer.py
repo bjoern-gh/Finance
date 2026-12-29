@@ -1521,3 +1521,68 @@ def test_jurisdiction_duplicates_and_alerts():
     alerts = evaluate_alerts(df, rules={"min_buy_score": 75, "require_low_dilution": True})
     assert all(a["Yahoo Symbol"] != "BAD.V" for a in alerts)
     assert any("Lagging metal" in a["Reasons"] for a in alerts)
+
+
+def test_catalysts_correlation_and_buy_targets():
+    import numpy as np
+
+    from financial_analyzer import (
+        annotate_buy_targets,
+        calculate_correlation_matrix,
+        evaluate_alerts,
+        get_ticker_catalysts,
+    )
+
+    # 1. Buy target annotation & alert trigger
+    df = pd.DataFrame(
+        [
+            {"Yahoo Symbol": "WPM", "Company": "Wheaton", "Price": 48.0, "Buy Score": 60, "Dilution Risk": "Low (Cash Flow +)", "Status": "OK"},
+            {"Yahoo Symbol": "NEM", "Company": "Newmont", "Price": 55.0, "Buy Score": 58, "Dilution Risk": "Low (Cash Flow +)", "Status": "OK"},
+        ]
+    )
+    meta = [
+        {"yahoo": "WPM", "buy_target": 50.0, "notes": "Core royalty add"},
+        {"yahoo": "NEM", "buy_target": 45.0, "notes": "Wait for pullback"},
+    ]
+    ann = annotate_buy_targets(df, meta)
+    assert ann[ann["Yahoo Symbol"] == "WPM"].iloc[0]["In Buy Zone"] == "BUY ZONE"
+    assert "above" in ann[ann["Yahoo Symbol"] == "NEM"].iloc[0]["In Buy Zone"]
+    alerts = evaluate_alerts(ann, rules={"min_buy_score": 90, "max_rsi": 10.0, "max_vs_metal_3m": -50.0})
+    assert len(alerts) == 1
+    assert "In Buy Zone" in alerts[0]["Reasons"]
+
+    # 2. Correlation matrix
+    dates = pd.date_range("2026-01-01", periods=30, freq="B")
+    rng = np.random.default_rng(42)
+    base = 100 + np.cumsum(rng.normal(0.1, 1.0, 30))
+    corr_df = calculate_correlation_matrix(
+        {
+            "WPM": pd.DataFrame({"Close": base}, index=dates),
+            "GC=F": pd.DataFrame({"Close": base * 25.0}, index=dates),
+        },
+        lookback_days=25,
+    )
+    assert corr_df.shape == (2, 2)
+    assert corr_df.loc["WPM", "GC=F"] == 1.0
+
+    # 3. Ticker catalysts (news tagging + calendar fallback to primary symbol)
+    mock_de = MagicMock()
+    mock_de.news = []
+    mock_de.calendar = {}
+    mock_primary = MagicMock()
+    mock_primary.news = [
+        {
+            "content": {
+                "title": "Miner closes $20M bought deal financing",
+                "provider": {"displayName": "MiningNews"},
+                "pubDate": "2026-12-20T10:00:00Z",
+                "canonicalUrl": {"url": "https://example.com/news"},
+            }
+        }
+    ]
+    mock_primary.calendar = {"Earnings Date": ["2027-02-15"]}
+    with patch("financial_analyzer.yf.Ticker", side_effect=[mock_de, mock_primary]):
+        cats = get_ticker_catalysts("X9C.F", primary_symbol="MTA")
+        assert len(cats["news"]) == 1
+        assert "Dilution / Financing" in cats["news"][0]["tags"]
+        assert cats["calendar"]["Earnings Date"] == "2027-02-15"
