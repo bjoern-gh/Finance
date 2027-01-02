@@ -5,6 +5,7 @@ import pandas as pd
 from streamlit_app import (
     KNOWN_FLOAT_COLUMNS,
     build_correlation_heatmap,
+    build_lassonde_curve_2_chart,
     build_metal_comparison_chart,
     build_opportunity_scatter,
     build_peer_comparison_chart,
@@ -377,3 +378,40 @@ def test_opportunity_scatter_and_peer_comparison_charts(monkeypatch):
     assert bt_cfg["Buy Target"]["type_config"]["format"] == "%.2f"
     assert bt_cfg["In Buy Zone"]["type_config"]["type"] == "text"
     assert bt_cfg["Notes"]["type_config"]["type"] == "text"
+
+
+def test_build_lassonde_curve_2_chart():
+    from financial_analyzer import annotate_lassonde_curve_2
+
+    df = pd.DataFrame(
+        [
+            {
+                "Company": "Wheaton Precious",
+                "Yahoo Symbol": "WPM",
+                "Mining Lifecycle": "Royalty & Streaming",
+                "Buy Score": 78,
+                "vs Metal 3M (%)": 4.0,
+                "Dilution Risk": "Low (Cash Flow +)",
+                "Cash Runway (Mos)": pd.NA,
+            },
+            {
+                "Company": "Junior Dev Corp",
+                "Yahoo Symbol": "DEV.V",
+                "Mining Lifecycle": "Developer",
+                "Buy Score": 54,
+                "vs Metal 3M (%)": -15.0,
+                "Dilution Risk": "High (< 12 mos)",
+                "vs SMA200 (%)": -20.0,
+                "Cash Runway (Mos)": 8.0,
+            },
+        ]
+    )
+    annotated = annotate_lassonde_curve_2(df, regime="Bull Market")
+    fig = build_lassonde_curve_2_chart(annotated, active_mode="Bull Market", show_comparison=True)
+    assert fig is not None
+    # Active curve + 3 trajectories + 4 reference traces + 2 plotted stock stage traces
+    assert len(fig.data) >= 8
+    cfg = get_column_config(annotated)
+    assert cfg["Lassonde 2.0 Stage"]["type_config"]["type"] == "text"
+    assert cfg["Lassonde Trajectory"]["type_config"]["type"] == "text"
+    assert cfg["Lassonde Action"]["type_config"]["type"] == "text"

@@ -1,5 +1,6 @@
 import concurrent.futures
 import configparser
+import itertools
 import logging
 import re
 import threading
@@ -976,6 +977,376 @@ def determine_mining_lifecycle(
     return "Developer" if is_dev_text else "Junior Explorer"
 
 
+# ── Lassonde Curve 2.0 (Allan Barry Laboucan framework) ─────────────────────
+
+LASSONDE_CLASSIC_ANCHORS: list[tuple[float, float]] = [
+    (0.0, 10.0),
+    (12.0, 16.0),
+    (24.0, 62.0),
+    (34.0, 30.0),
+    (44.0, 14.0),
+    (54.0, 22.0),
+    (64.0, 48.0),
+    (72.0, 62.0),
+]
+
+LASSONDE_CLASSIC_TRAJECTORIES: dict[str, list[tuple[float, float]]] = {
+    "T1: Sustained Growth": [(72.0, 62.0), (82.0, 74.0), (92.0, 86.0), (100.0, 96.0)],
+    "T2: Plateau": [(72.0, 62.0), (82.0, 64.0), (91.0, 60.0), (100.0, 44.0)],
+    "T3: Peak & Decline": [(72.0, 62.0), (80.0, 54.0), (90.0, 30.0), (100.0, 14.0)],
+}
+
+LASSONDE_BULL_ANCHORS: list[tuple[float, float]] = [
+    (0.0, 16.0),
+    (12.0, 26.0),
+    (24.0, 88.0),
+    (34.0, 52.0),
+    (44.0, 34.0),
+    (54.0, 46.0),
+    (64.0, 76.0),
+    (72.0, 90.0),
+]
+
+LASSONDE_BULL_TRAJECTORIES: dict[str, list[tuple[float, float]]] = {
+    "T1: Sustained Growth": [
+        (72.0, 90.0),
+        (82.0, 106.0),
+        (92.0, 120.0),
+        (100.0, 132.0),
+    ],
+    "T2: Plateau": [(72.0, 90.0), (82.0, 92.0), (91.0, 87.0), (100.0, 68.0)],
+    "T3: Peak & Decline": [(72.0, 90.0), (80.0, 80.0), (90.0, 52.0), (100.0, 30.0)],
+}
+
+
+def _interp_curve_y(x: float, anchors: list[tuple[float, float]]) -> float:
+    """Linearly interpolate a y-value on a sorted list of (x, y) anchor points."""
+    if not anchors:
+        return 0.0
+    if x <= anchors[0][0]:
+        return float(anchors[0][1])
+    if x >= anchors[-1][0]:
+        return float(anchors[-1][1])
+    for (x0, y0), (x1, y1) in itertools.pairwise(anchors):
+        if x0 <= x <= x1:
+            t = (x - x0) / (x1 - x0) if x1 != x0 else 0.0
+            return round(y0 + t * (y1 - y0), 2)
+    return float(anchors[-1][1])
+
+
+def sample_lassonde_curve_points(
+    mode: str = "Classic", num_points: int = 80
+) -> dict[str, tuple[list[float], list[float]]]:
+    """Return smooth sampled (xs, ys) series for the main curve and 3 post-production trajectories."""
+    is_bull = str(mode).lower().startswith("bull")
+    anchors = LASSONDE_BULL_ANCHORS if is_bull else LASSONDE_CLASSIC_ANCHORS
+    trajs = LASSONDE_BULL_TRAJECTORIES if is_bull else LASSONDE_CLASSIC_TRAJECTORIES
+
+    def _catmull_rom(
+        pts: list[tuple[float, float]], samples_per_seg: int = 12
+    ) -> tuple[list[float], list[float]]:
+        if len(pts) < 2:
+            return [p[0] for p in pts], [p[1] for p in pts]
+        ext = [pts[0], *pts, pts[-1]]
+        xs: list[float] = []
+        ys: list[float] = []
+        for i in range(1, len(ext) - 2):
+            p0, p1, p2, p3 = ext[i - 1], ext[i], ext[i + 1], ext[i + 2]
+            steps = samples_per_seg if i < len(ext) - 3 else samples_per_seg + 1
+            for s in range(steps):
+                t = s / samples_per_seg
+                t2 = t * t
+                t3 = t2 * t
+                x = 0.5 * (
+                    (2 * p1[0])
+                    + (-p0[0] + p2[0]) * t
+                    + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2
+                    + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3
+                )
+                y = 0.5 * (
+                    (2 * p1[1])
+                    + (-p0[1] + p2[1]) * t
+                    + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2
+                    + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3
+                )
+                xs.append(round(x, 2))
+                ys.append(round(max(2.0, y), 2))
+        return xs, ys
+
+    seg_density = max(6, num_points // max(1, len(anchors) - 1))
+    result: dict[str, tuple[list[float], list[float]]] = {
+        "main": _catmull_rom(anchors, samples_per_seg=seg_density)
+    }
+    for traj_name, traj_pts in trajs.items():
+        result[traj_name] = _catmull_rom(traj_pts, samples_per_seg=10)
+    return result
+
+
+def detect_lassonde_market_regime(
+    macro_data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Determine whether precious metals/mining are currently in a Classic
+    (bear/neutral) or Bull Market Lassonde Curve 2.0 regime using live macro data.
+    """
+    if not macro_data or not isinstance(macro_data, dict):
+        return {
+            "regime": "Classic (Bear/Neutral)",
+            "curve_mode": "Classic",
+            "score": 0,
+            "max_score": 5,
+            "drivers": ["Macro data unavailable — defaulting to Classic regime"],
+            "description": "Evaluated with strict Classic bear/neutral valuation assumptions.",
+        }
+
+    by_sym = macro_data.get("by_symbol") or {}
+    ratios = macro_data.get("ratios") or {}
+    score = 0
+    drivers: list[str] = []
+
+    for sym, label in [
+        ("GC=F", "Gold"),
+        ("SI=F", "Silver"),
+        ("HG=F", "Copper"),
+        ("GDX", "GDX miners"),
+    ]:
+        entry = by_sym.get(sym) or {}
+        trend = str(entry.get("trend", ""))
+        if trend in ("STRONG BUY", "BULLISH"):
+            score += 1
+            drivers.append(f"{label} {trend}")
+
+    go_ratio = ratios.get("gold_oil_ratio")
+    gold_3m = (by_sym.get("GC=F") or {}).get("chg_3m_pct")
+    if isinstance(go_ratio, (int, float)) and go_ratio >= 30.0:
+        score += 1
+        drivers.append(f"Gold/Oil {go_ratio:.1f}x (margin tailwind)")
+    elif isinstance(gold_3m, (int, float)) and gold_3m >= 8.0:
+        score += 1
+        drivers.append(f"Gold 3M {gold_3m:+.1f}%")
+
+    if score >= 4:
+        regime = "Bull Market"
+        curve_mode = "Bull Market"
+        desc = "Secular re-rating across all Lassonde stages — shallower orphan discount & higher trajectory peaks."
+    elif score >= 2:
+        regime = "Transitional"
+        curve_mode = "Bull Market" if (by_sym.get("GC=F") or {}).get("trend") in ("STRONG BUY", "BULLISH") else "Classic"
+        desc = "Mixed macro signals — selective re-rating favors funded developers and T1 producers."
+    else:
+        regime = "Classic (Bear/Neutral)"
+        curve_mode = "Classic"
+        desc = "Classic bear/neutral regime — deep Valley of Death discount; prioritize cash runway & low dilution."
+
+    return {
+        "regime": regime,
+        "curve_mode": curve_mode,
+        "score": score,
+        "max_score": 5,
+        "drivers": drivers,
+        "description": desc,
+    }
+
+
+def _to_float_or_none(val: Any) -> float | None:
+    if isinstance(val, (int, float)) and not pd.isna(val):
+        return float(val)
+    try:
+        if val is None or val in ("", "N/A"):
+            return None
+        parsed = float(val)
+        return None if pd.isna(parsed) else parsed
+    except (TypeError, ValueError):
+        return None
+
+
+def classify_lassonde_curve_2(
+    row: dict[str, Any], regime: str = "Classic"
+) -> dict[str, Any]:
+    """
+    Map a resource stock onto Allan Barry Laboucan's Lassonde Curve 2.0 framework:
+    - Early stages: Pre-Discovery, Discovery, Orphan Period (Valley of Death), Late Dev / Re-Rating
+    - Post-production trajectories: T1 Sustained Growth, T2 Plateau, T3 Peak & Decline
+    """
+    lifecycle = str(row.get("Mining Lifecycle") or "N/A")
+    if lifecycle in ("N/A", "Non-Mining", ""):
+        return {
+            "Lassonde 2.0 Stage": "N/A",
+            "Lassonde Trajectory": "N/A",
+            "Lassonde X": pd.NA,
+            "Lassonde Y": pd.NA,
+            "Lassonde Action": "Non-resource stock",
+        }
+
+    is_bull = str(regime).lower().startswith("bull")
+    anchors = LASSONDE_BULL_ANCHORS if is_bull else LASSONDE_CLASSIC_ANCHORS
+    trajs = LASSONDE_BULL_TRAJECTORIES if is_bull else LASSONDE_CLASSIC_TRAJECTORIES
+
+    trend = str(row.get("Trend") or "")
+    dilution = str(row.get("Dilution Risk") or "")
+    burn_trend = str(row.get("Burn Trend") or "")
+    insider = str(row.get("Insider Signal") or "")
+    runway = _to_float_or_none(row.get("Cash Runway (Mos)"))
+    rev_growth = _to_float_or_none(row.get("Revenue Growth (%)"))
+    margin = _to_float_or_none(row.get("Profit Margin (%)"))
+    fcf_yield = _to_float_or_none(row.get("FCF Yield (%)"))
+    de_ratio = _to_float_or_none(row.get("D/E Ratio"))
+    vs_sma200 = _to_float_or_none(row.get("vs SMA200 (%)"))
+    w52_low = _to_float_or_none(row.get("52W Low (%)"))
+    w52_high = _to_float_or_none(row.get("52W High (%)"))
+    vs_metal_3m = _to_float_or_none(row.get("vs Metal 3M (%)"))
+    buy_score = _to_float_or_none(row.get("Buy Score")) or 50.0
+
+    # Royalty & Streaming companies act as multi-asset Trajectory 1 compounders
+    if lifecycle == "Royalty & Streaming":
+        x = 89.0
+        return {
+            "Lassonde 2.0 Stage": "Royalty (T1 Growth)",
+            "Lassonde Trajectory": "T1: Sustained Growth",
+            "Lassonde X": x,
+            "Lassonde Y": _interp_curve_y(x, trajs["T1: Sustained Growth"]),
+            "Lassonde Action": "Multi-asset compounder — add on dips",
+        }
+
+    # Producing miners split into the 3 Lassonde 2.0 post-production trajectories
+    if lifecycle == "Producer":
+        t1_score = 0
+        t3_score = 0
+        if rev_growth is not None:
+            if rev_growth >= 10.0:
+                t1_score += 2
+            elif rev_growth < -5.0:
+                t3_score += 2
+        if fcf_yield is not None:
+            if fcf_yield >= 4.0:
+                t1_score += 1
+            elif fcf_yield < -3.0:
+                t3_score += 2
+        if margin is not None:
+            if margin >= 10.0:
+                t1_score += 1
+            elif margin < 0.0:
+                t3_score += 1
+        if de_ratio is not None and de_ratio > 1.2:
+            t3_score += 1
+        if burn_trend == "Accelerating Burn":
+            t3_score += 1
+        if trend in ("STRONG BUY", "BULLISH"):
+            t1_score += 1
+        elif trend in ("BEARISH", "OVERSOLD"):
+            t3_score += 1
+
+        if t3_score >= 3 and t3_score > t1_score:
+            traj = "T3: Peak & Decline"
+            x = round(min(95.0, max(82.0, 86.0 + t3_score * 1.5)), 1)
+            stage_lbl = "Producer — T3 Decline"
+            action = "Depletion/operational risk — caution"
+        elif t1_score >= 3 and t1_score > t3_score:
+            traj = "T1: Sustained Growth"
+            x = round(min(96.0, max(82.0, 84.0 + (buy_score - 50.0) * 0.2)), 1)
+            stage_lbl = "Producer — T1 Growth"
+            action = "Sustained growth platform — hold/accumulate"
+        else:
+            traj = "T2: Plateau"
+            x = round(min(92.0, max(80.0, 85.0 + (buy_score - 50.0) * 0.12)), 1)
+            stage_lbl = "Producer — T2 Plateau"
+            action = "Range-bound cash generator — watch reserve life"
+
+        return {
+            "Lassonde 2.0 Stage": stage_lbl,
+            "Lassonde Trajectory": traj,
+            "Lassonde X": x,
+            "Lassonde Y": _interp_curve_y(x, trajs[traj]),
+            "Lassonde Action": action,
+        }
+
+    # Developers sit across the restored Valley of Death vs. Late Dev Re-Rating
+    if lifecycle == "Developer":
+        valley_flags = 0
+        rerate_flags = 0
+        if dilution.startswith("High"):
+            valley_flags += 2
+        if burn_trend == "Accelerating Burn":
+            valley_flags += 1
+        if vs_sma200 is not None and vs_sma200 <= -10.0:
+            valley_flags += 1
+        if w52_high is not None and w52_high <= -30.0:
+            valley_flags += 1
+
+        if trend in ("STRONG BUY", "BULLISH") and not dilution.startswith("High"):
+            rerate_flags += 2
+        if vs_sma200 is not None and vs_sma200 >= 0.0:
+            rerate_flags += 1
+        if runway is not None and runway >= 12.0:
+            rerate_flags += 1
+        if insider in ("Strong Buying", "Net Buying"):
+            rerate_flags += 1
+
+        if rerate_flags > valley_flags:
+            x = round(min(66.0, max(56.0, 58.0 + (buy_score - 50.0) * 0.15)), 1)
+            stage_lbl = "Late Dev / Re-Rating"
+            action = "Pre-production re-rating window — verify funding"
+        else:
+            x = round(min(50.0, max(38.0, 44.0 + (rerate_flags - valley_flags) * 2.0)), 1)
+            stage_lbl = "Valley of Death"
+            action = (
+                "Deep orphan discount — high dilution risk"
+                if dilution.startswith("High")
+                else "Orphan period discount — watch feasibility/financing"
+            )
+
+        return {
+            "Lassonde 2.0 Stage": stage_lbl,
+            "Lassonde Trajectory": "N/A",
+            "Lassonde X": x,
+            "Lassonde Y": _interp_curve_y(x, anchors),
+            "Lassonde Action": action,
+        }
+
+    # Junior Explorers map to Pre-Discovery vs. Discovery Spike
+    is_discovery = (
+        (w52_low is not None and w52_low >= 60.0)
+        or (vs_metal_3m is not None and vs_metal_3m >= 10.0)
+        or (trend in ("STRONG BUY", "BULLISH", "OVERBOUGHT") and buy_score >= 60.0)
+    )
+    if is_discovery:
+        x = round(min(28.0, max(20.0, 24.0 + ((vs_metal_3m or 0.0) * 0.08))), 1)
+        return {
+            "Lassonde 2.0 Stage": "Discovery",
+            "Lassonde Trajectory": "N/A",
+            "Lassonde X": x,
+            "Lassonde Y": _interp_curve_y(x, anchors),
+            "Lassonde Action": "Discovery excitement — manage spike/pullback risk",
+        }
+
+    x = round(min(17.0, max(7.0, 12.0 + (buy_score - 50.0) * 0.1)), 1)
+    return {
+        "Lassonde 2.0 Stage": "Pre-Discovery",
+        "Lassonde Trajectory": "N/A",
+        "Lassonde X": x,
+        "Lassonde Y": _interp_curve_y(x, anchors),
+        "Lassonde Action": "Early exploration — verify cash runway & drill catalysts",
+    }
+
+
+def annotate_lassonde_curve_2(
+    df: pd.DataFrame, regime: str = "Classic"
+) -> pd.DataFrame:
+    """Attach Lassonde Curve 2.0 stage, trajectory, coordinates, and action cue to a DataFrame."""
+    if df is None or df.empty:
+        return df.copy() if isinstance(df, pd.DataFrame) else pd.DataFrame()
+
+    out = df.copy()
+    records = [
+        classify_lassonde_curve_2(row.to_dict(), regime=regime)
+        for _, row in out.iterrows()
+    ]
+    lc_df = pd.DataFrame(records, index=out.index)
+    for col in lc_df.columns:
+        out[col] = lc_df[col]
+    return out
+
+
 def calculate_cash_runway(info: dict | None = None) -> dict[str, Any]:
     """
     Calculate cash reserves, annual cash burn rate, cash runway (months),
@@ -1332,13 +1703,15 @@ def get_precious_metals_macro(period: str = "1y") -> dict[str, Any]:
     if tip.get("chg_1m_pct") is not None:
         ratios["tip_1m_chg_pct"] = tip.get("chg_1m_pct")
 
-    return {
+    result = {
         "benchmarks": benchmarks,
         "by_symbol": by_sym,
         "ratios": ratios,
         "signals": signals,
         "eur_rate": eur_rate,
     }
+    result["lassonde_regime"] = detect_lassonde_market_regime(result)
+    return result
 
 
 def calculate_metal_relative_metrics(

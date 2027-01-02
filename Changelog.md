@@ -5,9 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.13.0] - 2026-12-29
+## [1.13.0] - 2027-01-02
 
 ### Added
+- **Lassonde Curve 2.0 (`financial_analyzer.py`, `streamlit_app.py`)**:
+  - Added `detect_lassonde_market_regime()` (attached to `get_precious_metals_macro()`) scoring `GC=F`, `SI=F`, `HG=F`, `GDX`, and Gold/Oil / 3M Gold momentum to detect **Bull Market**, **Transitional**, or **Classic (Bear/Neutral)** regimes.
+  - Added `classify_lassonde_curve_2()`, `annotate_lassonde_curve_2()`, and Catmull-Rom curve sampling (`sample_lassonde_curve_points()`) covering **Pre-Discovery**, **Discovery**, restored **Valley of Death**, **Late Dev / Re-Rating**, and three post-production trajectories (**T1: Sustained Growth**, **T2: Plateau**, **T3: Peak & Decline**).
+  - Added `build_lassonde_curve_2_chart()` comparing Classic vs. Bull curves with a shaded Valley of Death band, plotted portfolio tickers, `Auto` / `Bull Market` / `Classic` `st.segmented_control`, regime KPIs, stage/trajectory counts, Opportunity Dossier badges, and table columns (`Lassonde 2.0 Stage`, `Lassonde Trajectory`, `Lassonde Action`).
 - **Cross-Asset Macro Ratios (`financial_analyzer.py`, `streamlit_app.py`)**:
   - Extended `PRECIOUS_METALS_BENCHMARKS` and `get_precious_metals_macro()` with WTI Crude Oil (`CL=F`), US 10Y Treasury Yield (`^TNX`), TIPS Bond ETF (`TIP`), and S&P 500 (`^GSPC`).
   - Added Gold/Oil ratio (with AISC margin tailwind signal at `>= 30.0`), Gold/S&P 500 ratio, US 10Y Yield 1M change (falling yield signal at `<= -5.0%`), and TIPS 1M change as Row 3 of the Macro Pulse banner.

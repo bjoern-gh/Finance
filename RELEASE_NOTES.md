@@ -1,8 +1,8 @@
 # Release Notes — Version 1.13.0
 
-**Release Date:** December 29, 2026  
+**Release Date:** January 2, 2027  
 **Build:** v1.13.0  
-**Test Suite:** 186 passing tests (`1.34s`)  
+**Test Suite:** 188 passing tests (`1.14s`)  
 **Code Quality:** 0 Ruff violations  
 **Compatibility:** Python 3.11–3.13, Streamlit 1.31+ (tested with 1.67+), FastAPI 0.108+  
 
@@ -10,28 +10,33 @@
 
 ## Executive Summary
 
-Version 1.13.0 rounds out the macro backdrop with **cross-asset precious metals ratios** (Gold/Oil, Gold/S&P 500, US 10Y Yield, TIPS), speeds up daily workflows via **auto-loading the latest saved snapshot** and **selective failed-ticker retries**, upgrades portfolio exposure to **EUR value-weighted allocations and risk metrics** (blended metal beta & weighted ATR %), adds **persistent per-portfolio smart alert thresholds**, and introduces **single-source-of-truth versioning** plus **GitHub Actions CI**.
+Version 1.13.0 introduces **Lassonde Curve 2.0** (Classic vs. Bull Market regime detection, restored Valley of Death discount window, and three post-production trajectories), rounds out the macro backdrop with **cross-asset precious metals ratios** (Gold/Oil, Gold/S&P 500, US 10Y Yield, TIPS), speeds up daily workflows via **auto-loading the latest saved snapshot** and **selective failed-ticker retries**, upgrades portfolio exposure to **EUR value-weighted allocations and risk metrics** (blended metal beta & weighted ATR %), adds **persistent per-portfolio smart alert thresholds**, and introduces **single-source-of-truth versioning** plus **GitHub Actions CI**.
 
 ---
 
 ## Key Highlights & Improvements
 
-### 1. Cross-Asset Macro Ratios (`financial_analyzer.py`, `streamlit_app.py`)
+### 1. Lassonde Curve 2.0 (`financial_analyzer.py`, `streamlit_app.py`)
+- **Market Regime Detection (`detect_lassonde_market_regime`)**: Evaluates `GC=F`, `SI=F`, `HG=F`, `GDX`, and Gold/Oil / 3M Gold momentum to classify **Bull Market**, **Transitional**, or **Classic (Bear/Neutral)** regimes with zero extra API calls.
+- **Stage & Post-Production Trajectory Engine (`classify_lassonde_curve_2`, `annotate_lassonde_curve_2`)**: Maps resource tickers across **Pre-Discovery**, **Discovery**, restored **Valley of Death**, **Late Dev / Re-Rating**, and the three post-production trajectories (**T1: Sustained Growth**, **T2: Plateau**, **T3: Peak & Decline**).
+- **Interactive Curve Visualization (`build_lassonde_curve_2_chart`)**: Overlays Classic and Bull curves with a shaded Valley of Death window, `Auto` / `Bull Market` / `Classic` `st.segmented_control`, regime KPIs, trajectory counts, Opportunity Dossier badges, and synced table columns (`Lassonde 2.0 Stage`, `Lassonde Trajectory`, `Lassonde Action`).
+
+### 2. Cross-Asset Macro Ratios (`financial_analyzer.py`, `streamlit_app.py`)
 - **Expanded Benchmarks**: Added `CL=F` (WTI Crude Oil), `^TNX` (US 10Y Yield), `TIP` (TIPS Bond ETF), and `^GSPC` (S&P 500) to `PRECIOUS_METALS_BENCHMARKS`.
 - **Actionable Miner Margin & Rate Signals**: Computes Gold/Oil ratio (flagging AISC margin tailwinds at `>= 30.0`), Gold/S&P 500 ratio, US 10Y yield 1M change (highlighting easing rate headwinds at `<= -5.0%`), and TIPS 1M trend in Row 3 of Macro Pulse.
 
-### 2. Instant Startup Snapshots & Selective Retry
+### 3. Instant Startup Snapshots & Selective Retry
 - **Auto-Load on Startup (`snapshot_to_dataframe`)**: Displays the most recent saved snapshot immediately when opening the Analysis tab, complete with buy-target annotations and delta comparisons against the previous scan.
 - **Retry Failed Tickers Only**: Re-fetches only rows in the error expander, merges recovered tickers into the current analysis results, and saves an updated snapshot without wasting calls on healthy symbols.
 
-### 3. Value-Weighted Portfolio Exposure & Risk Metrics
+### 4. Value-Weighted Portfolio Exposure & Risk Metrics
 - **Position-Aware Mix (`calculate_portfolio_risk_metrics`)**: Weights Lassonde lifecycle stage and commodity exposure by EUR position value when holdings exist (equal ticker weight otherwise).
 - **Portfolio Risk KPIs**: Surfaces `Blended metal beta (90d)`, `Avg / weighted ATR (%)`, and `Tracked EUR value`.
 
-### 4. Persistent Smart Alert Thresholds
+### 5. Persistent Smart Alert Thresholds
 - **Saved Rules per Portfolio (`get_alert_rules`, `save_alert_rules`)**: Stores smart alert thresholds (`min_buy_score`, `max_rsi`, `max_vs_metal_3m`, `require_low_dilution`, `alert_insider_buying`) inside each portfolio JSON and preserves them across saves.
 
-### 5. Single-Source-of-Truth Versioning & CI
+### 6. Single-Source-of-Truth Versioning & CI
 - **Dynamic Version Loading (`version.py`)**: Reads `project.version` from `pyproject.toml` via stdlib `tomllib` and feeds `FastAPI`, `/health`, and the Streamlit header caption.
 - **GitHub Actions CI (`.github/workflows/ci.yml`)**: Runs `ruff check .` and `pytest -q` across Python `3.11`, `3.12`, and `3.13` on pushes and PRs to `main`.
 

@@ -33,9 +33,11 @@ from financial_analyzer import (
     COMMODITY_BENCHMARK_MAP,
     analyze_tickers,
     annotate_buy_targets,
+    annotate_lassonde_curve_2,
     calculate_capital_allocation_plan,
     calculate_correlation_matrix,
     calculate_portfolio_risk_metrics,
+    detect_lassonde_market_regime,
     evaluate_alerts,
     find_duplicate_holdings,
     format_large_number,
@@ -44,6 +46,7 @@ from financial_analyzer import (
     get_price_history,
     get_ticker_catalysts,
     parse_and_convert_tickers,
+    sample_lassonde_curve_points,
 )
 from financial_analyzer import (
     search_company as search_company_backend,
@@ -365,6 +368,9 @@ def get_column_config(df: pd.DataFrame) -> dict:
 
         if col in [
             "Mining Lifecycle",
+            "Lassonde 2.0 Stage",
+            "Lassonde Trajectory",
+            "Lassonde Action",
             "Commodity",
             "Commodity Category",
             "Dilution Risk",
@@ -1000,6 +1006,224 @@ def build_opportunity_scatter(df: pd.DataFrame) -> go.Figure | None:
     return fig
 
 
+def build_lassonde_curve_2_chart(
+    df: pd.DataFrame,
+    active_mode: str = "Bull Market",
+    show_comparison: bool = True,
+) -> go.Figure | None:
+    """
+    Build Allan Barry Laboucan's interactive Lassonde Curve 2.0 chart:
+    - Classic vs. Bull Market reference curves
+    - Restored Development Discount Window ("Valley of Death")
+    - Three post-production trajectories (T1 Growth, T2 Plateau, T3 Decline)
+    - Active portfolio resource tickers plotted directly on the curve
+    """
+    is_bull = str(active_mode).lower().startswith("bull")
+    classic_curves = sample_lassonde_curve_points("Classic")
+    bull_curves = sample_lassonde_curve_points("Bull Market")
+
+    active_curves = bull_curves if is_bull else classic_curves
+    other_curves = classic_curves if is_bull else bull_curves
+    active_label = "Bull Market" if is_bull else "Classic"
+    other_label = "Classic" if is_bull else "Bull Market"
+    active_color = "#f59e0b" if is_bull else "#38bdf8"
+
+    fig = go.Figure()
+
+    # Shaded restored "Valley of Death" development discount window
+    fig.add_vrect(
+        x0=34,
+        x1=54,
+        fillcolor="rgba(239, 68, 68, 0.10)",
+        line_width=1,
+        line_dash="dot",
+        line_color="rgba(239, 68, 68, 0.45)",
+        annotation_text="Valley of Death<br>(Dev Discount)",
+        annotation_position="top",
+        annotation_font={"size": 10, "color": "#fca5a5"},
+    )
+
+    # Inactive comparison curve (subtle dashed baseline)
+    if show_comparison:
+        ox, oy = other_curves["main"]
+        fig.add_trace(
+            go.Scatter(
+                x=ox,
+                y=oy,
+                mode="lines",
+                name=f"{other_label} version (ref)",
+                line={"color": "rgba(148, 163, 184, 0.45)", "width": 2, "dash": "dash"},
+                hoverinfo="skip",
+            )
+        )
+        for traj_name, traj_style in [
+            ("T1: Sustained Growth", "rgba(34, 197, 94, 0.30)"),
+            ("T2: Plateau", "rgba(245, 158, 11, 0.25)"),
+            ("T3: Peak & Decline", "rgba(239, 68, 68, 0.25)"),
+        ]:
+            tx, ty = other_curves[traj_name]
+            fig.add_trace(
+                go.Scatter(
+                    x=tx,
+                    y=ty,
+                    mode="lines",
+                    name=f"{other_label} {traj_name}",
+                    line={"color": traj_style, "width": 1.3, "dash": "dot"},
+                    showlegend=False,
+                    hoverinfo="skip",
+                )
+            )
+
+    # Active main lifecycle curve
+    ax, ay = active_curves["main"]
+    fig.add_trace(
+        go.Scatter(
+            x=ax,
+            y=ay,
+            mode="lines",
+            name=f"{active_label} curve (active)",
+            line={"color": active_color, "width": 3.5},
+            hoverinfo="skip",
+        )
+    )
+
+    # Three post-production trajectories
+    traj_styles = {
+        "T1: Sustained Growth": ("#22c55e", "solid"),
+        "T2: Plateau": ("#f59e0b", "dash"),
+        "T3: Peak & Decline": ("#ef4444", "dot"),
+    }
+    for traj_name, (t_color, t_dash) in traj_styles.items():
+        tx, ty = active_curves[traj_name]
+        fig.add_trace(
+            go.Scatter(
+                x=tx,
+                y=ty,
+                mode="lines",
+                name=traj_name,
+                line={"color": t_color, "width": 2.8, "dash": t_dash},
+                hovertemplate=f"<b>{traj_name}</b><extra></extra>",
+            )
+        )
+
+    # Stage phase annotations along the bottom axis
+    y_max = 142 if (is_bull or show_comparison) else 108
+    for px, lbl in [
+        (10, "Pre-<br>Discovery"),
+        (24, "Discovery"),
+        (44, "Orphan /<br>Feasibility"),
+        (60, "Late Dev<br>Re-Rating"),
+        (72, "Production"),
+        (89, "Post-Production<br>Trajectories"),
+    ]:
+        fig.add_annotation(
+            x=px,
+            y=3,
+            text=lbl,
+            showarrow=False,
+            font={"size": 10, "color": "#cbd5e1"},
+            yanchor="bottom",
+        )
+
+    # Plot portfolio resource stocks on the active curve
+    stage_colors = {
+        "Pre-Discovery": "#94a3b8",
+        "Discovery": "#f59e0b",
+        "Valley of Death": "#ef4444",
+        "Late Dev / Re-Rating": "#3b82f6",
+        "Producer — T1 Growth": "#22c55e",
+        "Producer — T2 Plateau": "#eab308",
+        "Producer — T3 Decline": "#f87171",
+        "Royalty (T1 Growth)": "#a855f7",
+    }
+
+    if df is not None and not df.empty and "Lassonde X" in df.columns:
+        plot_df = df.copy()
+        plot_df["_lx"] = pd.to_numeric(plot_df["Lassonde X"], errors="coerce")
+        plot_df["_ly"] = pd.to_numeric(plot_df["Lassonde Y"], errors="coerce")
+        plot_df = plot_df.dropna(subset=["_lx", "_ly"])
+
+        # Add gentle vertical jitter when markers share nearly identical X coordinates
+        if not plot_df.empty:
+            plot_df = plot_df.sort_values("_lx").reset_index(drop=True)
+            placed: list[tuple[float, float]] = []
+            adj_y: list[float] = []
+            for _, row in plot_df.iterrows():
+                rx, ry = float(row["_lx"]), float(row["_ly"])
+                offset = 0.0
+                for px, py in placed:
+                    if abs(rx - px) < 4.5 and abs((ry + offset) - py) < 6.0:
+                        offset += 7.0 if len(placed) % 2 == 0 else -7.0
+                final_y = max(8.0, min(y_max - 8.0, ry + offset))
+                placed.append((rx, final_y))
+                adj_y.append(final_y)
+            plot_df["_plot_y"] = adj_y
+
+            for stage_name in plot_df["Lassonde 2.0 Stage"].unique():
+                sub = plot_df[plot_df["Lassonde 2.0 Stage"] == stage_name]
+                hover_txt = [
+                    (
+                        f"<b>{r.get('Company', '')}</b> ({r.get('Yahoo Symbol', '')})<br>"
+                        f"Stage: <b>{r.get('Lassonde 2.0 Stage', 'N/A')}</b><br>"
+                        f"Trajectory: {r.get('Lassonde Trajectory', 'N/A')}<br>"
+                        f"Buy Score: {r.get('Buy Score', 'N/A')}/100 | "
+                        f"vs Metal 3M: {r.get('vs Metal 3M (%)', 'N/A')}%<br>"
+                        f"Dilution: {r.get('Dilution Risk', 'N/A')} | "
+                        f"Runway: {r.get('Cash Runway (Mos)', 'N/A')}m<br>"
+                        f"Action: {r.get('Lassonde Action', '')}"
+                    )
+                    for _, r in sub.iterrows()
+                ]
+                fig.add_trace(
+                    go.Scatter(
+                        x=sub["_lx"],
+                        y=sub["_plot_y"],
+                        mode="markers+text",
+                        name=str(stage_name),
+                        text=sub["Yahoo Symbol"],
+                        textposition="top center",
+                        textfont={"size": 10, "color": "white"},
+                        marker={
+                            "size": 12,
+                            "color": stage_colors.get(str(stage_name), "#38bdf8"),
+                            "line": {"width": 1.5, "color": "white"},
+                        },
+                        hovertext=hover_txt,
+                        hoverinfo="text",
+                    )
+                )
+
+    fig.update_layout(
+        title=f"Lassonde Curve 2.0 — {active_label} regime (with Classic vs. Bull comparison)",
+        xaxis_title="Mining project lifecycle stage (concept → post-production)",
+        yaxis_title="Illustrative valuation index",
+        height=490,
+        template="plotly_dark",
+        font={"family": "Inter, -apple-system, BlinkMacSystemFont, sans-serif"},
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        legend={
+            "orientation": "h",
+            "yanchor": "top",
+            "y": -0.16,
+            "xanchor": "left",
+            "x": 0,
+            "font": {"size": 11},
+        },
+        margin={"l": 12, "r": 12, "t": 48, "b": 80},
+    )
+    fig.update_xaxes(
+        range=[-2, 103],
+        showticklabels=False,
+        gridcolor="rgba(148, 163, 184, 0.12)",
+    )
+    fig.update_yaxes(
+        range=[0, y_max],
+        gridcolor="rgba(148, 163, 184, 0.15)",
+    )
+    return fig
+
+
 def build_peer_comparison_chart(
     symbols: list[str], period: str = "1y", benchmark_symbol: str | None = None
 ) -> go.Figure | None:
@@ -1118,6 +1342,18 @@ def render_resource_badges_and_metrics(row: dict):
             badge_parts.append(
                 ":orange-badge[:material/handshake: Royalty & Streaming]"
             )
+
+    l2_stage = row.get("Lassonde 2.0 Stage")
+    if pd.notna(l2_stage) and l2_stage not in ("N/A", ""):
+        l2_str = str(l2_stage)
+        if "T1" in l2_str:
+            badge_parts.append(f":green-badge[:material/show_chart: {l2_str}]")
+        elif "T3" in l2_str or "Valley" in l2_str:
+            badge_parts.append(f":red-badge[:material/trending_down: {l2_str}]")
+        elif "Late Dev" in l2_str:
+            badge_parts.append(f":blue-badge[:material/rocket_launch: {l2_str}]")
+        else:
+            badge_parts.append(f":yellow-badge[:material/timeline: {l2_str}]")
 
     commodity_val = row.get("Commodity")
     if pd.notna(commodity_val) and commodity_val not in ["N/A", "Non-Resource"]:
@@ -1832,6 +2068,7 @@ def render_macro_pulse():
 
     with st.spinner("Loading precious metals macro pulse..."):
         macro = get_precious_metals_macro_cached("1y")
+    st.session_state["last_macro_data"] = macro
 
     by_sym = macro.get("by_symbol", {})
     ratios = macro.get("ratios", {})
@@ -2062,6 +2299,23 @@ def render_analysis_results(
     success_df: pd.DataFrame, failed_df: pd.DataFrame, portfolio_name: str
 ):
     if not success_df.empty:
+        # Compute Lassonde Curve 2.0 stage, trajectory & coordinates upfront so
+        # dossiers, opportunity views, and tables all reflect the active regime.
+        _macro_snap = st.session_state.get("last_macro_data")
+        _regime_info = (
+            _macro_snap.get("lassonde_regime")
+            if isinstance(_macro_snap, dict) and _macro_snap.get("lassonde_regime")
+            else detect_lassonde_market_regime(_macro_snap)
+        )
+        _auto_l2_mode = _regime_info.get("curve_mode", "Classic")
+        _saved_l2_opt = st.session_state.get(f"lassonde2_mode_{portfolio_name}")
+        _active_l2_mode = (
+            _auto_l2_mode
+            if not _saved_l2_opt or str(_saved_l2_opt).startswith("Auto")
+            else str(_saved_l2_opt)
+        )
+        success_df = annotate_lassonde_curve_2(success_df, regime=_active_l2_mode)
+
         st.subheader(
             f":material/check_circle: Results — {len(success_df)} stocks loaded"
         )
@@ -2165,6 +2419,9 @@ def render_analysis_results(
             "Yahoo Symbol",
             "Business Model",
             "Mining Lifecycle",
+            "Lassonde 2.0 Stage",
+            "Lassonde Trajectory",
+            "Lassonde Action",
             "Commodity",
             "Jurisdiction Tier",
             "Jurisdiction",
@@ -2615,6 +2872,133 @@ def render_analysis_results(
                 st.info(
                     "Not enough resource metal-relative data to plot the opportunity map."
                 )
+
+        if (
+            "Mining Lifecycle" in view_df.columns
+            and not view_df[
+                ~view_df["Mining Lifecycle"].isin(["N/A", "Non-Mining"])
+            ].empty
+        ):
+            macro_snapshot = st.session_state.get("last_macro_data")
+            regime_info = (
+                macro_snapshot.get("lassonde_regime")
+                if isinstance(macro_snapshot, dict)
+                and macro_snapshot.get("lassonde_regime")
+                else detect_lassonde_market_regime(macro_snapshot)
+            )
+            with st.expander(
+                ":material/show_chart: Lassonde Curve 2.0 — market regime, Valley of Death & post-production trajectories",
+                expanded=True,
+            ):
+                lc_ctrl1, lc_ctrl2, lc_ctrl3 = st.columns(
+                    [1.6, 1.0, 1.2], vertical_alignment="bottom"
+                )
+                auto_mode = regime_info.get("curve_mode", "Classic")
+                selected_mode_opt = lc_ctrl1.segmented_control(
+                    "Curve valuation regime",
+                    options=[f"Auto ({auto_mode})", "Bull Market", "Classic"],
+                    default=f"Auto ({auto_mode})",
+                    key=f"lassonde2_mode_{portfolio_name}",
+                )
+                active_mode = (
+                    auto_mode
+                    if not selected_mode_opt or selected_mode_opt.startswith("Auto")
+                    else selected_mode_opt
+                )
+                show_ref_curve = lc_ctrl2.toggle(
+                    "Compare Classic vs. Bull",
+                    value=True,
+                    key=f"lassonde2_cmp_{portfolio_name}",
+                )
+                lc_ctrl3.metric(
+                    f"Detected regime ({regime_info.get('score', 0)}/{regime_info.get('max_score', 5)})",
+                    str(regime_info.get("regime", "Classic (Bear/Neutral)")),
+                    border=True,
+                )
+
+                # Re-compute Lassonde 2.0 coordinates dynamically for the selected curve mode
+                view_df_l2 = annotate_lassonde_curve_2(view_df, regime=active_mode)
+                # Keep table & dossiers synced with the active regime
+                for col in [
+                    "Lassonde 2.0 Stage",
+                    "Lassonde Trajectory",
+                    "Lassonde X",
+                    "Lassonde Y",
+                    "Lassonde Action",
+                ]:
+                    if col in view_df_l2.columns:
+                        view_df[col] = view_df_l2[col]
+
+                drivers = regime_info.get("drivers") or []
+                drivers_txt = " · ".join(drivers) if drivers else "No bullish macro triggers"
+                st.caption(
+                    f"{regime_info.get('description', '')} **Macro drivers:** {drivers_txt} · "
+                    "Framework inspired by Allan Barry Laboucan (*Lassonde Curve 2.0*)."
+                )
+
+                l2_fig = build_lassonde_curve_2_chart(
+                    view_df_l2,
+                    active_mode=active_mode,
+                    show_comparison=show_ref_curve,
+                )
+                if l2_fig:
+                    st.plotly_chart(
+                        l2_fig,
+                        width="stretch",
+                        alt=(
+                            f"Lassonde Curve 2.0 ({active_mode} regime) showing Classic vs. Bull curves, "
+                            "Valley of Death window, three post-production trajectories, and portfolio tickers"
+                        ),
+                    )
+
+                # Stage & post-production trajectory summary counts
+                res_l2 = view_df_l2[
+                    ~view_df_l2["Lassonde 2.0 Stage"].isin(["N/A", ""])
+                ]
+                if not res_l2.empty:
+                    sk1, sk2, sk3, sk4, sk5 = st.columns(5)
+                    sk1.metric(
+                        "Discovery / Pre-Disc",
+                        int(
+                            res_l2["Lassonde 2.0 Stage"]
+                            .isin(["Pre-Discovery", "Discovery"])
+                            .sum()
+                        ),
+                        border=True,
+                    )
+                    sk2.metric(
+                        "Valley of Death",
+                        int((res_l2["Lassonde 2.0 Stage"] == "Valley of Death").sum()),
+                        border=True,
+                    )
+                    sk3.metric(
+                        "Late Dev Re-Rating",
+                        int(
+                            (
+                                res_l2["Lassonde 2.0 Stage"]
+                                == "Late Dev / Re-Rating"
+                            ).sum()
+                        ),
+                        border=True,
+                    )
+                    sk4.metric(
+                        "T1 Growth / Royalty",
+                        int(
+                            (
+                                res_l2["Lassonde Trajectory"] == "T1: Sustained Growth"
+                            ).sum()
+                        ),
+                        border=True,
+                    )
+                    sk5.metric(
+                        "T2 Plateau / T3 Decline",
+                        int(
+                            res_l2["Lassonde Trajectory"]
+                            .isin(["T2: Plateau", "T3: Peak & Decline"])
+                            .sum()
+                        ),
+                        border=True,
+                    )
 
         if (
             "Mining Lifecycle" in view_df.columns

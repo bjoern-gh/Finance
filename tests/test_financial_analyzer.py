@@ -1636,3 +1636,109 @@ def test_calculate_portfolio_risk_metrics():
     assert res["weighted_atr_pct"] == 4.0
     assert len(res["lifecycle_exposure"]) == 2
     assert len(res["commodity_exposure"]) == 2
+
+
+def test_lassonde_curve_2_regime_and_classification():
+    from financial_analyzer import (
+        annotate_lassonde_curve_2,
+        classify_lassonde_curve_2,
+        detect_lassonde_market_regime,
+        sample_lassonde_curve_points,
+    )
+
+    bull_macro = {
+        "by_symbol": {
+            "GC=F": {"trend": "STRONG BUY", "chg_3m_pct": 12.0},
+            "SI=F": {"trend": "BULLISH", "chg_3m_pct": 10.0},
+            "HG=F": {"trend": "BULLISH"},
+            "GDX": {"trend": "STRONG BUY"},
+        },
+        "ratios": {"gold_oil_ratio": 34.0},
+    }
+    bull_reg = detect_lassonde_market_regime(bull_macro)
+    assert bull_reg["regime"] == "Bull Market"
+    assert bull_reg["curve_mode"] == "Bull Market"
+    assert bull_reg["score"] == 5
+
+    bear_reg = detect_lassonde_market_regime({"by_symbol": {}, "ratios": {}})
+    assert bear_reg["regime"] == "Classic (Bear/Neutral)"
+    assert bear_reg["curve_mode"] == "Classic"
+
+    sampled_bull = sample_lassonde_curve_points("Bull Market")
+    sampled_classic = sample_lassonde_curve_points("Classic")
+    assert set(sampled_bull.keys()) == {
+        "main",
+        "T1: Sustained Growth",
+        "T2: Plateau",
+        "T3: Peak & Decline",
+    }
+    # Bull Market version re-rates higher than Classic across the lifecycle
+    assert max(sampled_bull["main"][1]) > max(sampled_classic["main"][1])
+
+    # Producer T1 Growth vs. T3 Decline
+    t1_row = classify_lassonde_curve_2(
+        {
+            "Mining Lifecycle": "Producer",
+            "Revenue Growth (%)": 22.0,
+            "FCF Yield (%)": 6.5,
+            "Profit Margin (%)": 18.0,
+            "Trend": "STRONG BUY",
+            "Buy Score": 82,
+        },
+        regime="Bull Market",
+    )
+    assert t1_row["Lassonde Trajectory"] == "T1: Sustained Growth"
+    assert t1_row["Lassonde 2.0 Stage"] == "Producer — T1 Growth"
+
+    t3_row = classify_lassonde_curve_2(
+        {
+            "Mining Lifecycle": "Producer",
+            "Revenue Growth (%)": -12.0,
+            "FCF Yield (%)": -5.0,
+            "Profit Margin (%)": -4.0,
+            "D/E Ratio": 1.6,
+            "Trend": "BEARISH",
+        },
+        regime="Classic",
+    )
+    assert t3_row["Lassonde Trajectory"] == "T3: Peak & Decline"
+
+    # Developer Valley of Death vs. Late Dev Re-Rating
+    valley_row = classify_lassonde_curve_2(
+        {
+            "Mining Lifecycle": "Developer",
+            "Dilution Risk": "High (< 12 mos)",
+            "vs SMA200 (%)": -22.0,
+            "52W High (%)": -45.0,
+            "Trend": "BEARISH",
+        },
+        regime="Classic",
+    )
+    assert valley_row["Lassonde 2.0 Stage"] == "Valley of Death"
+    assert 34.0 <= valley_row["Lassonde X"] <= 54.0
+
+    rerate_row = classify_lassonde_curve_2(
+        {
+            "Mining Lifecycle": "Developer",
+            "Dilution Risk": "Low (> 36 mos)",
+            "Cash Runway (Mos)": 40.0,
+            "vs SMA200 (%)": 12.0,
+            "Trend": "STRONG BUY",
+            "Insider Signal": "Net Buying",
+        },
+        regime="Bull Market",
+    )
+    assert rerate_row["Lassonde 2.0 Stage"] == "Late Dev / Re-Rating"
+    assert rerate_row["Lassonde X"] > valley_row["Lassonde X"]
+
+    # DataFrame annotation skips non-mining rows cleanly
+    df = pd.DataFrame(
+        [
+            {"Yahoo Symbol": "WPM", "Mining Lifecycle": "Royalty & Streaming"},
+            {"Yahoo Symbol": "AAPL", "Mining Lifecycle": "Non-Mining"},
+        ]
+    )
+    annotated = annotate_lassonde_curve_2(df, regime="Bull Market")
+    assert annotated.loc[0, "Lassonde 2.0 Stage"] == "Royalty (T1 Growth)"
+    assert annotated.loc[1, "Lassonde 2.0 Stage"] == "N/A"
+    assert pd.isna(annotated.loc[1, "Lassonde X"])
