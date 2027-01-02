@@ -1742,3 +1742,102 @@ def test_lassonde_curve_2_regime_and_classification():
     assert annotated.loc[0, "Lassonde 2.0 Stage"] == "Royalty (T1 Growth)"
     assert annotated.loc[1, "Lassonde 2.0 Stage"] == "N/A"
     assert pd.isna(annotated.loc[1, "Lassonde X"])
+
+
+def test_screaming_buys_confluence_and_disqualifiers():
+    from financial_analyzer import (
+        annotate_screaming_buys,
+        classify_screaming_buy,
+        evaluate_alerts,
+    )
+
+    # 1. Producer hitting all 4 core gates + bonus catalysts -> SCREAMING BUY
+    sb = classify_screaming_buy(
+        {
+            "Mining Lifecycle": "Producer",
+            "Buy Score": 82,
+            "Opportunity Rating": "Top Opportunity",
+            "Snowflake Score": 22,
+            "Valuation": "Very Cheap (PEG)",
+            "Dilution Risk": "Low (Cash Flow +)",
+            "Lassonde 2.0 Stage": "Producer — T1 Growth",
+            "Lassonde Trajectory": "T1: Sustained Growth",
+            "Metal Divergence": "Lagging Metal (Setup)",
+            "Insider Signal": "Strong Buying",
+            "In Buy Zone": "BUY ZONE",
+            "Jurisdiction Tier": "Tier 1 (Low Risk)",
+        }
+    )
+    assert sb["Conviction"] == "SCREAMING BUY"
+    assert sb["Core Criteria Hit"] == "4/4"
+    assert sb["Conviction Score"] >= 95
+    assert "In Buy Zone" in sb["Conviction Bonus"]
+    assert "Metal Catch-up" in sb["Conviction Bonus"]
+
+    # 2. Early-stage developer uses 16/24 Snowflake threshold + Net Cash Backing
+    early_sb = classify_screaming_buy(
+        {
+            "Mining Lifecycle": "Developer",
+            "Buy Score": 78,
+            "Opportunity Rating": "Top Opportunity",
+            "Snowflake Score": 17,
+            "Valuation": "Cheap (P/B)",
+            "Net Cash Backing (%)": 32.0,
+            "Dilution Risk": "Low (> 36 mos)",
+            "Lassonde 2.0 Stage": "Late Dev / Re-Rating",
+        }
+    )
+    assert early_sb["Conviction"] == "SCREAMING BUY"
+    assert "17/24" in early_sb["Conviction Reasons"]
+
+    # 3. Disqualifier (High dilution or T3 Peak & Decline) blocks SCREAMING BUY
+    blocked = classify_screaming_buy(
+        {
+            "Mining Lifecycle": "Producer",
+            "Buy Score": 80,
+            "Opportunity Rating": "Top Opportunity",
+            "Snowflake Score": 23,
+            "Valuation": "Very Cheap (PEG)",
+            "Dilution Risk": "High (< 12 mos)",
+            "Lassonde Trajectory": "T3: Peak & Decline",
+        }
+    )
+    assert blocked["Conviction"] == "Standard"
+    assert "Blocked:" in blocked["Conviction Reasons"]
+
+    # 4. Near-miss (3/4 criteria, Buy Score >= 70) -> High Conviction
+    near = classify_screaming_buy(
+        {
+            "Mining Lifecycle": "Producer",
+            "Buy Score": 76,
+            "Opportunity Rating": "Top Opportunity",
+            "Snowflake Score": 18,  # below 20/30
+            "Valuation": "Very Cheap (PEG)",
+            "Dilution Risk": "Low (Cash Flow +)",
+        }
+    )
+    assert near["Conviction"] == "High Conviction"
+    assert near["Core Criteria Hit"] == "3/4"
+    assert "missing:" in near["Conviction Reasons"]
+
+    # 5. DataFrame annotation + evaluate_alerts integration
+    df = pd.DataFrame(
+        [
+            {
+                "Yahoo Symbol": "AGI",
+                "Company": "Alamos Gold",
+                "Mining Lifecycle": "Producer",
+                "Buy Score": 84,
+                "Opportunity Rating": "Top Opportunity",
+                "Snowflake Score": 23,
+                "Valuation": "Very Cheap (PEG)",
+                "Dilution Risk": "Low (Cash Flow +)",
+                "Status": "OK",
+            }
+        ]
+    )
+    ann = annotate_screaming_buys(df)
+    assert ann.loc[0, "Conviction"] == "SCREAMING BUY"
+    alerts = evaluate_alerts(ann)
+    assert len(alerts) == 1
+    assert "SCREAMING BUY (4/4 confluence)" in alerts[0]["Reasons"]

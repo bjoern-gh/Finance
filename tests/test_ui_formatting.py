@@ -415,3 +415,19 @@ def test_build_lassonde_curve_2_chart():
     assert cfg["Lassonde 2.0 Stage"]["type_config"]["type"] == "text"
     assert cfg["Lassonde Trajectory"]["type_config"]["type"] == "text"
     assert cfg["Lassonde Action"]["type_config"]["type"] == "text"
+
+    conv_df = pd.DataFrame(
+        {
+            "Conviction": ["SCREAMING BUY", "High Conviction"],
+            "Conviction Score": [98, 72],
+            "Core Criteria Hit": ["4/4", "3/4"],
+            "Conviction Reasons": ["Score 82 · Top Opportunity", "Score 76"],
+        }
+    )
+    conv_cfg = get_column_config(conv_df)
+    assert conv_cfg["Conviction"]["type_config"]["type"] == "text"
+    assert conv_cfg["Core Criteria Hit"]["type_config"]["type"] == "text"
+    assert conv_cfg["Conviction Reasons"]["type_config"]["type"] == "text"
+    styler = style_dataframe(conv_df)
+    styler._compute()
+    assert styler._display_funcs[(0, 0)](conv_df.iloc[0, 0]) == "SCREAMING BUY"

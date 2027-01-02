@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.0] - 2027-01-02
+
+### Added
+- **Screaming Buys Multi-Factor Confluence Engine (`financial_analyzer.py`, `streamlit_app.py`)**:
+  - Added `classify_screaming_buy()` and `annotate_screaming_buys()` evaluating 4 stage-aware core gates (`Buy Score ≥ 75`, `Opportunity Rating == "Top Opportunity"`, Snowflake `≥ 20/30` standard or `≥ 16/24` early-stage, and `Very Cheap` or cash/upside-backed `Cheap` valuation) with safety disqualifiers (`High` dilution risk, `T3: Peak & Decline`, `Value Trap Risk`).
+  - Added bonus catalyst scoring (`In Buy Zone`, `Metal Catch-up`, `Insider buying`, `Late Dev / Re-Rating`, `T1 Growth`, `Tier 1 Jurisdiction`), **`High Conviction` (3/4)** near-miss tracking with exact missing criteria, and `SCREAMING BUY (4/4 confluence)` triggers inside `evaluate_alerts()`.
+  - Added a **Screaming buys** spotlight card row at the top of Analysis results, **`Screaming buys`** / **`High conviction (3/4)`** strategy pills, Opportunity Dossier badges, and color-coded `Conviction`, `Conviction Score`, `Core Criteria Hit`, and `Conviction Reasons` table columns.
+
+---
+
 ## [1.13.0] - 2027-01-02
 
 ### Added

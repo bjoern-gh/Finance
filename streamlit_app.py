@@ -34,6 +34,7 @@ from financial_analyzer import (
     analyze_tickers,
     annotate_buy_targets,
     annotate_lassonde_curve_2,
+    annotate_screaming_buys,
     calculate_capital_allocation_plan,
     calculate_correlation_matrix,
     calculate_portfolio_risk_metrics,
@@ -371,6 +372,9 @@ def get_column_config(df: pd.DataFrame) -> dict:
             "Lassonde 2.0 Stage",
             "Lassonde Trajectory",
             "Lassonde Action",
+            "Conviction",
+            "Core Criteria Hit",
+            "Conviction Reasons",
             "Commodity",
             "Commodity Category",
             "Dilution Risk",
@@ -599,7 +603,17 @@ def style_dataframe(df: pd.DataFrame):
             return "background-color: #1b5e20; color: white; font-weight: bold;"
         return ""
 
+    def color_conviction(val):
+        v = str(val)
+        if v == "SCREAMING BUY":
+            return "background-color: #065f46; color: white; font-weight: bold;"
+        if v == "High Conviction":
+            return "background-color: #0f766e; color: white; font-weight: bold;"
+        return ""
+
     styler = df.style
+    if "Conviction" in df.columns:
+        styler = styler.map(color_conviction, subset=["Conviction"])
     if "Buy Score" in df.columns:
         styler = styler.map(color_buy_score, subset=["Buy Score"])
     if "Δ Score" in df.columns:
@@ -1330,6 +1344,13 @@ def build_correlation_heatmap(corr_df: pd.DataFrame) -> go.Figure | None:
 def render_resource_badges_and_metrics(row: dict):
     """Render Simply Wall St / Mining lifecycle badges and cash runway metrics if applicable."""
     badge_parts = []
+    conviction_val = row.get("Conviction")
+    if conviction_val == "SCREAMING BUY":
+        badge_parts.append(
+            ":green-badge[:material/local_fire_department: SCREAMING BUY (4/4)]"
+        )
+    elif conviction_val == "High Conviction":
+        badge_parts.append(":blue-badge[:material/star: High Conviction (3/4)]")
     lifecycle_val = row.get("Mining Lifecycle")
     if pd.notna(lifecycle_val) and lifecycle_val not in ["N/A", "Non-Mining"]:
         if lifecycle_val == "Junior Explorer":
@@ -2315,10 +2336,61 @@ def render_analysis_results(
             else str(_saved_l2_opt)
         )
         success_df = annotate_lassonde_curve_2(success_df, regime=_active_l2_mode)
+        success_df = annotate_screaming_buys(success_df)
 
         st.subheader(
             f":material/check_circle: Results — {len(success_df)} stocks loaded"
         )
+
+        # ── Screaming Buys Spotlight ──
+        if "Conviction" in success_df.columns:
+            sb_df = (
+                success_df[success_df["Conviction"] == "SCREAMING BUY"]
+                .sort_values(by="Conviction Score", ascending=False)
+            )
+            hc_df = success_df[success_df["Conviction"] == "High Conviction"]
+            if not sb_df.empty:
+                st.markdown(
+                    f"### :material/local_fire_department: Screaming buys ({len(sb_df)})"
+                )
+                st.caption(
+                    "Passed all **4 core confluence gates** (Buy Score ≥ 75 · Top Opportunity · "
+                    "High Snowflake ≥ 20/30 or ≥ 16/24 early-stage · Very Cheap / backed Cheap valuation) "
+                    "with **zero** dilution or T3 decline disqualifiers."
+                )
+                sb_show = sb_df.head(4)
+                sb_cols = st.columns(len(sb_show))
+                for col, (_, srow) in zip(sb_cols, sb_show.iterrows()):
+                    with col, st.container(border=True, height="stretch"):
+                        sym_txt = srow.get("Yahoo Symbol", "")
+                        comp_txt = srow.get("Company", sym_txt)
+                        st.markdown(
+                            f":green-badge[:material/local_fire_department: SCREAMING BUY] **`{sym_txt}`**"
+                        )
+                        st.markdown(f"**{comp_txt}**")
+                        sf_max = (
+                            24
+                            if srow.get("Mining Lifecycle")
+                            in ("Junior Explorer", "Developer")
+                            else 30
+                        )
+                        k1, k2 = st.columns(2)
+                        k1.metric("Buy Score", f"{srow.get('Buy Score', '-')}/100")
+                        k2.metric(
+                            "Snowflake", f"{srow.get('Snowflake Score', '-')}/{sf_max}"
+                        )
+                        st.caption(
+                            f"**{srow.get('Valuation', 'N/A')}** · "
+                            f"{srow.get('Lassonde 2.0 Stage', srow.get('Mining Lifecycle', 'N/A'))}"
+                        )
+                        bonus_txt = str(srow.get("Conviction Bonus") or "").strip()
+                        if bonus_txt:
+                            st.caption(f":material/bolt: {bonus_txt}")
+            else:
+                st.caption(
+                    f":material/search: **0 Screaming buys** right now (strict 4/4 confluence) · "
+                    f"**{len(hc_df)} High Conviction** near-miss(es) passing 3/4 criteria."
+                )
 
         # ── Cross-listed duplicate warning ──
         dupes = find_duplicate_holdings(success_df)
@@ -2417,6 +2489,10 @@ def render_analysis_results(
         display_cols = [
             "Company",
             "Yahoo Symbol",
+            "Conviction",
+            "Conviction Score",
+            "Core Criteria Hit",
+            "Conviction Reasons",
             "Business Model",
             "Mining Lifecycle",
             "Lassonde 2.0 Stage",
@@ -2646,6 +2722,16 @@ def render_analysis_results(
                 "Value bargains (P/E < 15)",
             ]
             if (
+                "Conviction" in view_df.columns
+                and (view_df["Conviction"] == "High Conviction").any()
+            ):
+                opp_views.insert(1, "High conviction (3/4)")
+            if (
+                "Conviction" in view_df.columns
+                and (view_df["Conviction"] == "SCREAMING BUY").any()
+            ):
+                opp_views.insert(0, ":material/local_fire_department: Screaming buys")
+            if (
                 "In Buy Zone" in view_df.columns
                 and (view_df["In Buy Zone"] == "BUY ZONE").any()
             ):
@@ -2659,12 +2745,38 @@ def render_analysis_results(
             selected_opp_view = st.pills(
                 "Filter opportunities:",
                 options=opp_views,
-                default="All opportunities",
+                default=(
+                    ":material/local_fire_department: Screaming buys"
+                    if ":material/local_fire_department: Screaming buys" in opp_views
+                    else "All opportunities"
+                ),
                 label_visibility="collapsed",
             )
 
             display_rec_df = recommended_df.copy()
             if (
+                selected_opp_view == ":material/local_fire_department: Screaming buys"
+                and "Conviction" in view_df.columns
+            ):
+                display_rec_df = view_df[
+                    view_df["Conviction"] == "SCREAMING BUY"
+                ].copy()
+                if "Conviction Score" in display_rec_df.columns:
+                    display_rec_df = display_rec_df.sort_values(
+                        by="Conviction Score", ascending=False, na_position="last"
+                    )
+            elif (
+                selected_opp_view == "High conviction (3/4)"
+                and "Conviction" in view_df.columns
+            ):
+                display_rec_df = view_df[
+                    view_df["Conviction"] == "High Conviction"
+                ].copy()
+                if "Conviction Score" in display_rec_df.columns:
+                    display_rec_df = display_rec_df.sort_values(
+                        by="Conviction Score", ascending=False, na_position="last"
+                    )
+            elif (
                 selected_opp_view == "Top confluence (Score ≥ 75)"
                 and "Buy Score" in display_rec_df.columns
             ):

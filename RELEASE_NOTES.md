@@ -1,3 +1,37 @@
+# Release Notes — Version 1.14.0
+
+**Release Date:** January 2, 2027  
+**Build:** v1.14.0  
+**Test Suite:** 189 passing tests (`1.67s`)  
+**Code Quality:** 0 Ruff violations  
+**Compatibility:** Python 3.11–3.13, Streamlit 1.31+ (tested with 1.67+), FastAPI 0.108+  
+
+---
+
+## Executive Summary
+
+Version 1.14.0 introduces the **Screaming Buys multi-factor confluence engine** to spotlight rare, highest-conviction setups where **Buy Score**, **Opportunity Rating**, **stage-aware Snowflake score**, and **Very Cheap / backed Cheap valuation** all align — while automatically blocking high-dilution, `T3: Peak & Decline`, and value-trap stocks.
+
+---
+
+## Key Highlights & Improvements
+
+### 1. Screaming Buys Confluence Engine (`financial_analyzer.py`)
+- **4 Core Gates (`classify_screaming_buy`, `annotate_screaming_buys`)**:
+  - `Buy Score ≥ 75`
+  - `Opportunity Rating = Top Opportunity` (excludes `Value Trap Risk`)
+  - Stage-aware Snowflake: `≥ 20/30` (Producers / Royalty / Non-Mining) or `≥ 16/24` (early-stage Juniors & Developers)
+  - Valuation: `"Very Cheap"` or `"Cheap"` backed by `Target Upside ≥ 25%`, `FCF Yield ≥ 6%`, `EV/EBITDA ≤ 8x`, or `Net Cash Backing ≥ 25%`
+- **Safety Disqualifiers**: Blocks `High (< 12 mos)` dilution risk, Lassonde 2.0 `T3: Peak & Decline`, and `Value Trap Risk`.
+- **Bonus Catalysts & Near-Misses**: Scores `In Buy Zone`, `Metal Catch-up`, `Insider buying`, `Late Dev / Re-Rating`, `T1 Growth`, and `Tier 1 Jurisdiction`; surfaces `High Conviction (3/4)` near-misses with the exact missing criterion.
+- **Alerts Integration**: `evaluate_alerts()` prepends `SCREAMING BUY (4/4 confluence)` when triggered.
+
+### 2. UI Spotlight, Strategy Pills & Table Columns (`streamlit_app.py`)
+- **Screaming Buys Spotlight**: Prominent top-of-results cards (up to 4) or a calm `0 Screaming buys · N High Conviction` summary when nothing meets all 4 gates.
+- **Strategy Pills & Badges**: New **`Screaming buys`** (auto-selected when present) and **`High conviction (3/4)`** pills, Opportunity Dossier badges, and color-coded `Conviction`, `Conviction Score`, `Core Criteria Hit`, and `Conviction Reasons` columns.
+
+---
+
 # Release Notes — Version 1.13.0
 
 **Release Date:** January 2, 2027  

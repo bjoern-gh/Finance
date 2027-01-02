@@ -1,4 +1,4 @@
-# Financial Analysis App (v1.13.0)
+# Financial Analysis App (v1.14.0)
 
 A stock analysis application that fetches live data from Yahoo Finance, calculates key metrics, and lets you manage multiple watchlists/portfolios. Built with Streamlit (UI), FastAPI (REST API), and yfinance.
 
@@ -29,6 +29,7 @@ A stock analysis application that fetches live data from Yahoo Finance, calculat
 - **Resource Portfolio Exposure, Risk Metrics & Strategy Pills** — Filter buying opportunities by `Metal laggards (Catch-up)`, `Insider net buying`, and `Low-dilution juniors`, inspect EUR value-weighted (or equal-weight) Lassonde stage and commodity mix charts, plus blended 90d metal beta, weighted ATR %, and tracked EUR value
 - **Instant Startup Snapshot Auto-Load, Selective Retry & Persistent Alerts** — Automatically loads the latest saved snapshot with deltas on startup, lets you retry only failed tickers without re-scanning healthy rows, persists smart buying alert thresholds per portfolio (`alert_rules`), and keeps API/UI versions synced from `pyproject.toml` (`version.py`)
 - **Simply Wall St 5-Pillar Snowflake Radar Chart** — Interactive polar visualization (Value, Future Growth, Past Performance, Financial Health, Dividend Sustainability; 0–30 score) embedded into opportunity dossiers and the charts tab
+- **Screaming Buys Multi-Factor Confluence Engine** — Spots rare high-conviction setups passing all 4 gates (`Buy Score ≥ 75`, `Top Opportunity`, stage-aware Snowflake `≥ 20/30` or `≥ 16/24` early-stage, and `Very Cheap` / backed `Cheap` valuation) while blocking high-dilution, `T3: Peak & Decline`, and `Value Trap Risk` names; highlights near-misses (`High Conviction` 3/4) and integrates with Smart Buying Alerts
 - **Lassonde Curve 2.0 Framework & Trajectory Engine** — Maps resource stocks onto Allan Barry Laboucan's *Lassonde Curve 2.0* with auto-detected **Classic vs. Bull Market** macro regimes (plus manual override), the shaded **Valley of Death** development discount window, **Late Dev / Re-Rating** phase, and three post-production trajectories (**T1: Sustained Growth**, **T2: Plateau**, **T3: Peak & Decline**)
 - **Mining Lifecycle Classification (Lassonde Curve)** — Auto-classifies resource companies into **Junior Explorer**, **Developer**, **Producer**, or **Royalty & Streaming**, tailoring fundamental models for pre-revenue vs producing miners
 - **Commodity & Mineral Exposure Tagging** — Identifies primary exposure to **Precious Metals** (Gold, Silver, PGMs), **Critical & Energy Transition Metals** (Copper, Uranium, Lithium, Nickel, Cobalt, Rare Earths, Graphite), and Base/Industrial Metals

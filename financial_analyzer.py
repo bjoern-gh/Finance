@@ -2394,6 +2394,164 @@ def find_duplicate_holdings(df: pd.DataFrame) -> list[dict[str, Any]]:
     return duplicates
 
 
+def classify_screaming_buy(
+    row: dict[str, Any],
+    *,
+    min_buy_score: float = 75.0,
+    min_snowflake_standard: float = 20.0,
+    min_snowflake_early: float = 16.0,
+) -> dict[str, Any]:
+    """
+    Evaluate whether a stock is a multi-factor "SCREAMING BUY" confluence setup.
+
+    Core pillars (all 4 required + no toxic red flags for SCREAMING BUY):
+    1. High Buy Score (>= 75)
+    2. Top Opportunity rating (excludes Value Trap Risk)
+    3. High Snowflake rating (>= 20/30 standard, >= 16/24 early-stage where Dividend=0)
+    4. Very Cheap valuation (or Cheap + strong FCF Yield / EV/EBITDA / Net Cash / Target Upside)
+
+    Disqualifiers:
+    - High dilution risk (< 12 mos runway)
+    - Lassonde 2.0 Trajectory T3 (Peak & Decline)
+    """
+    lifecycle = str(row.get("Mining Lifecycle") or "")
+    is_early_stage = lifecycle in ("Junior Explorer", "Developer")
+
+    buy_score = _to_float_or_none(row.get("Buy Score"))
+    snowflake = _to_float_or_none(row.get("Snowflake Score"))
+    opp_rating = str(row.get("Opportunity Rating") or "")
+    valuation = str(row.get("Valuation") or "")
+    dilution = str(row.get("Dilution Risk") or "")
+    l2_stage = str(row.get("Lassonde 2.0 Stage") or "")
+    l2_traj = str(row.get("Lassonde Trajectory") or "")
+    upside = _to_float_or_none(row.get("Target Upside (%)"))
+    fcf_yield = _to_float_or_none(row.get("FCF Yield (%)"))
+    ev_ebitda = _to_float_or_none(row.get("EV/EBITDA"))
+    net_cash_pct = _to_float_or_none(row.get("Net Cash Backing (%)"))
+    metal_div = str(row.get("Metal Divergence") or "")
+    insider = str(row.get("Insider Signal") or "")
+    buy_zone = str(row.get("In Buy Zone") or "")
+    jur_tier = str(row.get("Jurisdiction Tier") or "")
+
+    # Disqualifiers prevent false screaming buys
+    disqualifiers: list[str] = []
+    if dilution.startswith("High"):
+        disqualifiers.append("High dilution risk")
+    if l2_traj == "T3: Peak & Decline":
+        disqualifiers.append("T3 Peak & Decline")
+    if opp_rating == "Value Trap Risk":
+        disqualifiers.append("Value Trap Risk")
+
+    # 4 core pillars
+    hit_score = buy_score is not None and buy_score >= min_buy_score
+    hit_rating = opp_rating == "Top Opportunity"
+    sf_threshold = min_snowflake_early if is_early_stage else min_snowflake_standard
+    hit_snowflake = snowflake is not None and snowflake >= sf_threshold
+
+    is_very_cheap = "Very Cheap" in valuation
+    is_cheap_backed = "Cheap" in valuation and (
+        (upside is not None and upside >= 25.0)
+        or (fcf_yield is not None and fcf_yield >= 6.0)
+        or (ev_ebitda is not None and 0 < ev_ebitda <= 8.0)
+        or (net_cash_pct is not None and net_cash_pct >= 25.0)
+    )
+    hit_valuation = is_very_cheap or is_cheap_backed
+
+    core_reasons: list[str] = []
+    missing_reasons: list[str] = []
+
+    if hit_score and buy_score is not None:
+        core_reasons.append(f"Score {round(buy_score)}")
+    else:
+        missing_reasons.append(f"Score < {int(min_buy_score)}")
+
+    if hit_rating:
+        core_reasons.append("Top Opportunity")
+    else:
+        missing_reasons.append("Not Top Opportunity")
+
+    sf_max = 24 if is_early_stage else 30
+    if hit_snowflake and snowflake is not None:
+        core_reasons.append(f"Snowflake {round(snowflake)}/{sf_max}")
+    else:
+        missing_reasons.append(f"Snowflake < {int(sf_threshold)}/{sf_max}")
+
+    if is_very_cheap:
+        core_reasons.append(valuation)
+    elif is_cheap_backed:
+        core_reasons.append(f"{valuation} + cash/upside")
+    else:
+        missing_reasons.append("Not Very Cheap")
+
+    # Bonus precious-metals & Lassonde 2.0 catalysts
+    bonus_tags: list[str] = []
+    bonus_pts = 0
+    if buy_zone == "BUY ZONE":
+        bonus_tags.append("In Buy Zone")
+        bonus_pts += 6
+    if metal_div == "Lagging Metal (Setup)":
+        bonus_tags.append("Metal Catch-up")
+        bonus_pts += 5
+    if insider in ("Strong Buying", "Net Buying"):
+        bonus_tags.append(f"Insider: {insider}")
+        bonus_pts += 5
+    if l2_stage in (
+        "Late Dev / Re-Rating",
+        "Producer — T1 Growth",
+        "Royalty (T1 Growth)",
+    ):
+        bonus_tags.append(l2_stage)
+        bonus_pts += 4
+    if jur_tier == "Tier 1 (Low Risk)":
+        bonus_tags.append("Tier 1 Jurisdiction")
+        bonus_pts += 3
+
+    core_hits = sum([hit_score, hit_rating, hit_snowflake, hit_valuation])
+    conviction_score = min(100, core_hits * 20 + bonus_pts)
+    if disqualifiers:
+        conviction_score = max(0, conviction_score - 25)
+
+    if core_hits == 4 and not disqualifiers:
+        tier = "SCREAMING BUY"
+        summary = " · ".join(core_reasons + bonus_tags)
+    elif (
+        core_hits == 3
+        and not disqualifiers
+        and buy_score is not None
+        and buy_score >= 70.0
+    ):
+        tier = "High Conviction"
+        miss_txt = missing_reasons[0] if missing_reasons else "1 criterion"
+        summary = " · ".join(core_reasons) + f" (missing: {miss_txt})"
+    else:
+        tier = "Standard"
+        if disqualifiers:
+            summary = "Blocked: " + ", ".join(disqualifiers)
+        else:
+            summary = " · ".join(core_reasons) if core_reasons else ""
+
+    return {
+        "Conviction": tier,
+        "Conviction Score": int(conviction_score),
+        "Core Criteria Hit": f"{core_hits}/4",
+        "Conviction Reasons": summary,
+        "Conviction Bonus": " · ".join(bonus_tags),
+    }
+
+
+def annotate_screaming_buys(df: pd.DataFrame) -> pd.DataFrame:
+    """Attach multi-factor Screaming Buy conviction columns to an analysis DataFrame."""
+    if df is None or df.empty:
+        return df.copy() if isinstance(df, pd.DataFrame) else pd.DataFrame()
+
+    out = df.copy()
+    records = [classify_screaming_buy(row.to_dict()) for _, row in out.iterrows()]
+    conv_df = pd.DataFrame(records, index=out.index)
+    for col in conv_df.columns:
+        out[col] = conv_df[col]
+    return out
+
+
 def evaluate_alerts(
     df: pd.DataFrame, rules: dict[str, Any] | None = None
 ) -> list[dict[str, Any]]:
@@ -2455,6 +2613,9 @@ def evaluate_alerts(
             and float(curr_p) <= float(buy_target)
         ):
             reasons.append(f"In Buy Zone ({float(curr_p):.2f} ≤ {float(buy_target):.2f})")
+
+        if str(row.get("Conviction", "")) == "SCREAMING BUY":
+            reasons.insert(0, "SCREAMING BUY (4/4 confluence)")
 
         if reasons:
             alerts.append(
